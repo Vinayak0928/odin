@@ -3,6 +3,8 @@
 **Organization:** Mangalore Refinery and Petrochemicals Limited (MRPL) — Ministry of Petroleum & Natural Gas (MoPNG)  
 **Repository:** [https://github.com/kartik5858/odin](https://github.com/kartik5858/odin)  
 **License:** [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)
+**Project Title:** Sovereign On-Premise Agentic AI Workbench using Open-Weight Multimodal LLMs for Confidential Industrial Operations  
+**GitHub Repository:** [https://github.com/Vinayak0928/odin.git](https://github.com/Vinayak0928/odin.git)
 
 ---
 
@@ -97,7 +99,7 @@ Refinery operations in Public Sector Undertakings (PSUs) like **MRPL** require s
 
 - **Disk Space:** ~5 GB for dependencies + vector index, plus 4–20+ GB per downloaded Ollama model.
 
----
+Access to industrial tools and classified documents is enforced through strict role boundaries:
 
 ## 5. Quick Start (Automated Setup)
 
@@ -406,6 +408,56 @@ python -m pytest tests/test_industrial_calc.py tests/test_industrial_rbac.py tes
 # Full test suite
 python -m pytest -q
 ```
+Ran 21 tests in ~6.7s
+OK
+```
+
+---
+
+## 8. REST API Reference
+
+The workbench exposes a clean REST API documented interactively via OpenAPI / Swagger at:
+- **Swagger UI:** `http://127.0.0.1:7000/docs`
+- **ReDoc:** `http://127.0.0.1:7000/redoc`
+
+### Key Industrial Endpoints:
+
+| Endpoint | Method | Description |
+| :--- | :--- | :--- |
+| `/api/industrial/status` | `GET` | Health status of industrial calculation and vision engines |
+| `/api/industrial/api510` | `POST` | Calculates pressure vessel $t_{\text{min}}$, corrosion allowance, and remaining life |
+| `/api/industrial/api570` | `POST` | Calculates process piping $t_{\text{min}}$, circuit classification, and inspection cap |
+| `/api/industrial/pump-hydraulics` | `POST` | Evaluates pump velocity, friction head loss, $NPSH_a$ vs $NPSH_r$ |
+| `/api/industrial/heat-exchanger` | `POST` | Computes exchanger duty $Q$, LMTD, and required area $A$ |
+| `/api/industrial/crude-blend` | `POST` | Linear blend optimizer for crude slate API, sulfur, and TBP cut yields |
+| `/api/industrial/turnaround-plan` | `POST` | Generates statutory 7-phase OISD-105 shutdown execution schedule |
+| `/api/industrial/pid-parse` | `POST` | Parses ISA-5.1 loop tags and performs automated HAZOP discrepancy audit |
+| `/api/audit/trail` | `GET` | Retrieves recent cryptographically chained Merkle DAG blocks |
+| `/api/audit/verify` | `GET` | Validates hash chain integrity and returns any detected tampering |
+| `/api/audit/merkle-root` | `GET` | Computes dynamic Merkle DAG root for external statutory audits |
+
+---
+
+## 9. Troubleshooting & FAQ
+
+### Q1: `powershell: File cannot be loaded because running scripts is disabled`
+- **Fix:** Open PowerShell as Administrator or in your current terminal session run:
+  ```powershell
+  Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+  ```
+  Then re-run `.\launch-windows.ps1`.
+
+### Q2: ChromaDB connection error on port 8100
+- **Fix:** Ensure ChromaDB is running in the background. Run `.\run-chromadb.bat` or `python -m chromadb.cli.cli run --path ./data/chroma --port 8100`. The application gracefully falls back to keyword search if ChromaDB is offline.
+
+### Q3: How to reset forgotten admin credentials?
+- **Fix:** Run `python setup.py` in your terminal. It will detect the existing database and allow you to update the admin password.
+
+### Q4: Model not responding or timing out during chat?
+- **Fix:** Check that Ollama is running (`ollama serve`) and the required model has been pulled (`ollama list`). For lower-VRAM systems, use smaller quantizations (e.g., `qwen2.5-coder:7b` or `deepseek-r1:8b`).
+
+### Q5: Can this workbench run in a bunker with 0 internet?
+- **Fix:** Yes! Once the Python dependencies and Ollama model weights are copied or cached onto the on-premise machine, the system requires **zero internet access**. Set `MRPL_AIRGAP_ENFORCED=true` in `.env` to enforce complete offline isolation.
 
 ---
 
