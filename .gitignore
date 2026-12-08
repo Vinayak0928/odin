@@ -24,15 +24,26 @@ requirements.lock
 secrets.env.*
 !secrets.env.example
 
-# Data — all user data stays local
-data/
+# Data — all runtime user data, SQLite DBs, uploads, and vector stores stay local
+data/*
+!data/knowledge_base/
+data/knowledge_base/*
+!data/knowledge_base/mrpl_refinery_300page_corpus.json
 !services/hwfit/data/
 !services/hwfit/data/hf_models.json
+vector_db/
 logs/
 *.log
 *.db
 *.sqlite
 *.sqlite3
+*.jsonl
+*.onnx
+*.gguf
+*.safetensors
+*.pt
+*.pth
+*.ckpt
 
 # Node
 node_modules/
@@ -119,4 +130,5 @@ docs/windows-port/
 compound.config.json
 *.error.log
 _scratch/
+scratch/
 /odysseus/

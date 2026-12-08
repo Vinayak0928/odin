@@ -21,6 +21,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
+from src.constants import DATA_DIR
+
 _repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _raw_audit_path = os.getenv("MRPL_AUDIT_LOG_PATH")
 if _raw_audit_path:
@@ -30,11 +32,7 @@ if _raw_audit_path:
         else os.path.abspath(os.path.join(_repo_root, _raw_audit_path))
     )
 else:
-    DEFAULT_AUDIT_LOG_PATH = os.path.join(
-        _repo_root,
-        "data",
-        "audit_trail.jsonl",
-    )
+    DEFAULT_AUDIT_LOG_PATH = os.path.join(DATA_DIR, "audit_trail.jsonl")
 GENESIS_PREV_HASH = "0" * 64
 
 
@@ -116,6 +114,23 @@ class MerkleAuditLog:
 
             self._last_block = block
             return block
+
+    def record_action(
+        self,
+        action: str,
+        user: str,
+        department: str,
+        details: Dict[str, Any],
+        egress_status: str = "0-WAN_VERIFIED_INTERNAL",
+    ) -> Dict[str, Any]:
+        """Compatibility alias for callers using keyword-first action ordering."""
+        return self.record_event(
+            user=user,
+            department=department,
+            action=action,
+            details=details,
+            egress_status=egress_status,
+        )
 
     def verify_audit_chain(self) -> Tuple[bool, List[str]]:
         """Verify the cryptographic integrity of the entire audit chain.

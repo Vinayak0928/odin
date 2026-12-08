@@ -80,7 +80,7 @@ jobs:
         with:
           python-version: "3.11"
       # Byte-compile sources — catches syntax errors without installing deps.
-      - run: python -m compileall -q app.py core routes src services scripts tests
+      - run: python -m compileall -q app.py setup.py launcher.py core routes src services scripts tests
 
   node-syntax:
     name: JS syntax (node --check)
@@ -157,3 +157,19 @@ jobs:
         if: steps.docs-check.outputs.docs_only != 'true'
       - run: python -m pytest -q
         if: steps.docs-check.outputs.docs_only != 'true'
+
+  docker-compose-validate:
+    name: Docker Compose config validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate Compose files
+        run: |
+          cp .env.example .env
+          docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.chroma.yml config -q
+          docker compose -f docker-compose.gpu-nvidia.yml config -q
+          docker compose -f docker-compose.gpu-amd.yml config -q
+          docker compose -f docker-compose.yml -f docker/ollama.yml config -q

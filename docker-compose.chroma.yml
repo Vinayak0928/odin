@@ -7,12 +7,19 @@
 
 services:
   chromadb:
-    image: docker.io/chromadb/chroma:latest
+    image: ${CHROMADB_IMAGE:-docker.io/chromadb/chroma:1.5.9}
     container_name: odin-chromadb
     ports:
       - "${CHROMADB_BIND:-127.0.0.1}:8100:8000"
     volumes:
-      - ${CHROMADB_DATA_DIR:-./data/chroma}:/chroma/chroma
+      - ${CHROMADB_DATA_DIR:-./data/chroma}:/data
     environment:
+      - IS_PERSISTENT=TRUE
       - ANONYMIZED_TELEMETRY=FALSE
+    healthcheck:
+      test: ["CMD", "/bin/bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8000"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 10s
     restart: unless-stopped

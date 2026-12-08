@@ -84,9 +84,9 @@ if ($validPyExe) {
 } elseif ($chromaExe -and (Test-Path $chromaExe)) {
     Write-Host "[SUCCESS] Launching local ChromaDB server on http://127.0.0.1:$Port..." -ForegroundColor Green
     Write-Host "Press Ctrl+C to stop the ChromaDB server." -ForegroundColor Gray
-    & $chromaExe run --path "$DataPath" --port $Port --host 127.0.0.1
+    & $chromaExe run --host 127.0.0.1 --path "$DataPath" --port $Port
     exit 0
 } else {
-    Write-Host "[ERROR] Chroma CLI or Python environment not found. Please install Python 3.11+ and chromadb." -ForegroundColor Red
+    Write-Host "[ERROR] Chroma CLI or Python environment not found. Install Docker Desktop or run: .\venv\Scripts\pip install chromadb" -ForegroundColor Red
     exit 1
 }

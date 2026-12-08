@@ -943,23 +943,6 @@ class VectorRAG:
 
                                     batch = []
 
-                            if len(batch) >= batch_size:
-                                result = self.add_documents_batch(batch)
-
-                                if result.get("success"):
-                                    indexed += result.get("added_count", 0)
-                                    failed += result.get("failed_count", 0)
-                                else:
-                                    failed += len(batch)
-
-                                logger.info(
-                                    "RAG progress: %d chunks added, %d failed",
-                                    indexed,
-                                    failed
-                                )
-
-                                batch = []
-
                     except Exception as e:
                         logger.error(f"index {fpath}: {e}")
                         failed += 1

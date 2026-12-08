@@ -174,7 +174,32 @@ if (Test-Path $cudaBase) {
     }
 }
 
-# 7. Port check & graceful cleanup of previous run
+# 7. Check ChromaDB service (default port 8100 unless CHROMADB_PORT is set)
+$chromaPort = if ($env:CHROMADB_PORT) { [int]$env:CHROMADB_PORT } else { 8100 }
+$chromaHost = if ($env:CHROMADB_HOST) { $env:CHROMADB_HOST } else { "127.0.0.1" }
+if ($chromaHost -in @("localhost", "127.0.0.1")) {
+    $chromaListening = Get-NetTCPConnection -LocalPort $chromaPort -ErrorAction SilentlyContinue | Where-Object { $_.State -eq "Listen" }
+    if (-not $chromaListening) {
+        Write-Step "Starting ChromaDB service on port $chromaPort"
+        $runChromaPs1 = Join-Path $PSScriptRoot "run-chromadb.ps1"
+        $chromaExe = Join-Path $PSScriptRoot "venv\Scripts\chroma.exe"
+        if (Test-Path $runChromaPs1) {
+            Start-Process -FilePath "powershell" -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $runChromaPs1 -WindowStyle Minimized
+            Start-Sleep -Seconds 3
+        } elseif (Test-Path $chromaExe) {
+            $chromaData = Join-Path $PSScriptRoot "data\chroma"
+            New-Item -ItemType Directory -Path $chromaData -Force | Out-Null
+            Start-Process -FilePath $chromaExe -ArgumentList "run", "--host", "127.0.0.1", "--path", $chromaData, "--port", "$chromaPort" -WindowStyle Hidden
+            Start-Sleep -Seconds 5
+        } else {
+            Write-Host "NOTE: ChromaDB is not running on port $chromaPort. Start Docker ChromaDB or install chromadb for RAG." -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host ("ChromaDB already listening on port {0}." -f $chromaPort) -ForegroundColor Green
+    }
+}
+
+# 8. Port check & graceful cleanup of previous run
 $existingConn = Get-NetTCPConnection -LocalPort $Port -ErrorAction SilentlyContinue | Where-Object { $_.State -eq "Listen" }
 if ($existingConn) {
     Write-Host ("Port {0} is currently occupied by PID {1}. Releasing port..." -f $Port, $existingConn.OwningProcess) -ForegroundColor Yellow
@@ -182,14 +207,13 @@ if ($existingConn) {
     Start-Sleep -Milliseconds 800
 }
 
-# 8. Start the server (use `python -m uvicorn` - bare `uvicorn` may not be on PATH)
+# 9. Start the server (use `python -m uvicorn` - bare `uvicorn` may not be on PATH)
 $env:APP_PORT = $Port
-Write-Step ("Starting MRPL Sovereign AI Workbench at http://{0}:{1}" -f $BindHost, $Port)
+Write-Step ("Starting ODIN - MRPL Sovereign AI Workbench at http://{0}:{1}" -f $BindHost, $Port)
 Write-Host "==========================================================================" -ForegroundColor Green
-Write-Host " [SIH26117] Sovereign On-Premise Agentic AI Workbench - MRPL Air-Gap Mode" -ForegroundColor Green
+Write-Host " [SIH26117] ODIN Sovereign On-Premise Agentic AI Workbench" -ForegroundColor Green
 Write-Host " Web Interface:  http://127.0.0.1:$Port" -ForegroundColor Cyan
-Write-Host " Admin Accounts: admin" -ForegroundColor Yellow
-Write-Host " Password:       admin12345" -ForegroundColor Yellow
+Write-Host " Auth:           Log in with the admin credentials created by setup.py" -ForegroundColor Yellow
 Write-Host " Merkle Audit:   data/audit_trail.jsonl (Active SHA-256 Chaining)" -ForegroundColor Magenta
 Write-Host "==========================================================================" -ForegroundColor Green
 Write-Host "Press Ctrl+C to stop."

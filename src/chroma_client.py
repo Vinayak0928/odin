@@ -33,6 +33,8 @@ def _try_auto_start_chroma(host: str, port: int) -> bool:
     """Attempt to auto-launch local ChromaDB service if installed."""
     if host not in ("localhost", "127.0.0.1"):
         return False
+    if os.getenv("PYTEST_CURRENT_TEST") or os.getenv("CHROMADB_AUTO_START", "1").lower() in ("0", "false", "no", "off"):
+        return False
 
     import sys
     import subprocess
@@ -66,6 +68,7 @@ def _try_auto_start_chroma(host: str, port: int) -> bool:
         creationflags = subprocess.CREATE_NO_WINDOW
 
     try:
+        bind_host = "127.0.0.1" if host in ("localhost", "127.0.0.1") else host
         subprocess.Popen(
             cmd,
             creationflags=creationflags,
@@ -76,9 +79,9 @@ def _try_auto_start_chroma(host: str, port: int) -> bool:
         logger.warning("Failed to spawn ChromaDB subprocess: %s", e)
         return False
 
-    for _ in range(20):
-        time.sleep(0.25)
-        if _port_open("127.0.0.1", port, timeout=0.5):
+    for _ in range(30):
+        time.sleep(0.5)
+        if _port_open("127.0.0.1", port, timeout=0.8):
             logger.info("Local ChromaDB service successfully started and ready on 127.0.0.1:%s", port)
             return True
 

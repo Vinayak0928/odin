@@ -173,7 +173,7 @@ def create_env():
 def check_deps():
     """Check for common missing dependencies."""
     missing = []
-    for mod in ["fastapi", "uvicorn", "sqlalchemy", "bcrypt", "httpx", "dotenv"]:
+    for mod in ["fastapi", "uvicorn", "sqlalchemy", "bcrypt", "httpx", "dotenv", "chromadb", "fastembed"]:
         try:
             __import__(mod)
         except ImportError:
@@ -237,8 +237,48 @@ def check_arch():
     sys.exit(1)
 
 
+def init_rag_collections():
+    """Initialize ChromaDB collections and index knowledge_base if reachable."""
+    kb_dir = os.path.join(DATA_DIR, "knowledge_base")
+    try:
+        from src.rag_manager import RAGManager
+        rag = RAGManager()
+        if not rag.vector_rag.healthy:
+            print("  [warn] VectorRAG is not healthy — skipping RAG initialization")
+            return False
+        stats = rag.get_stats()
+        total_docs = stats.get("document_count", 0)
+        print(f"  [ok] ChromaDB connected (existing indexed chunks: {total_docs})")
+        if total_docs == 0 and os.path.isdir(kb_dir):
+            has_files = any(
+                f.endswith((".json", ".txt", ".md", ".pdf", ".csv"))
+                for _, _, files in os.walk(kb_dir)
+                for f in files
+            )
+            if has_files:
+                print(f"  [info] Indexing MRPL knowledge base from {kb_dir}...")
+                res = rag.index_personal_documents(kb_dir)
+                if res.get("success"):
+                    print(f"  [ok] Indexed {res.get('indexed_count', 0)} records/chunks")
+                else:
+                    print(f"  [warn] Indexing finished with issues: {res.get('message')}")
+        return True
+    except Exception as e:
+        print(f"  [warn] ChromaDB unavailable ({e}) — start ChromaDB and run: python scripts/index_documents.py")
+        return False
+
+
 def main():
-    print("\n=== Odysseus Setup ===\n")
+    import argparse
+    parser = argparse.ArgumentParser(description="ODIN — first-time setup and initialization")
+    parser.add_argument("--init-rag", action="store_true", help="Verify ChromaDB and index knowledge_base if empty")
+    parser.add_argument("--non-interactive", action="store_true", help="Skip interactive admin password prompt")
+    args, _ = parser.parse_known_args()
+
+    if args.non_interactive:
+        os.environ["ODYSSEUS_SKIP_ADMIN_PROMPT"] = "1"
+
+    print("\n=== ODIN (MRPL Sovereign AI Workbench) Setup ===\n")
 
     # Load .env so pre-seeded ODYSSEUS_ADMIN_USER / ODYSSEUS_ADMIN_PASSWORD (and
     # other deployment vars) are honored on native installs, not just when they
@@ -278,6 +318,10 @@ def main():
     except Exception as e:
         print(f"  [warn] Admin creation failed: {e}")
         admin_status = "failed"
+
+    if args.init_rag:
+        print("\n6. Initializing vector database (ChromaDB)...")
+        init_rag_collections()
 
     print("\n=== Setup complete ===")
     # start-macos.sh launches the server itself (on its own port) right after

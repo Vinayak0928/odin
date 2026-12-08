@@ -44,16 +44,18 @@ if defined PY_CMD (
 
 if exist ".\venv\Scripts\chroma.exe" (
     echo [SUCCESS] Launching local ChromaDB on http://127.0.0.1:%PORT%...
-    .\venv\Scripts\chroma.exe run --path "%DATA_PATH%" --port %PORT% --host 127.0.0.1
+    .\venv\Scripts\chroma.exe run --host 127.0.0.1 --path "%DATA_PATH%" --port %PORT%
     goto :eof
 )
 
 where chroma >nul 2>&1
 if not errorlevel 1 (
-    chroma run --path "%DATA_PATH%" --port %PORT% --host 127.0.0.1
+    echo [SUCCESS] Launching ChromaDB from PATH on http://127.0.0.1:%PORT%...
+    chroma run --host 127.0.0.1 --path "%DATA_PATH%" --port %PORT%
     goto :eof
 )
 
-echo [ERROR] Python environment not found for ChromaDB service.
+echo [ERROR] chroma.exe or Python environment not found.
+echo         Install Docker Desktop or run: .\venv\Scripts\pip install chromadb
 pause
 exit /b 1

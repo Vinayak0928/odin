@@ -1,0 +1,27 @@
+# Optional containerized Ollama service overlay.
+# Usage:
+#   DOCKER_OLLAMA_BASE_URL=http://ollama:11434/v1 docker compose -f docker-compose.yml -f docker/ollama.yml up -d
+#
+# By default (`docker compose up -d`), ODIN connects to Ollama running natively
+# on the host machine (`http://host.docker.internal:11434/v1`), which gives direct
+# access to Metal (macOS) or host GPU drivers without passing GPUs into another
+# container. Use this overlay when you want Ollama itself containerized.
+services:
+  odysseus:
+    environment:
+      - LLM_HOST=ollama
+      - OLLAMA_BASE_URL=http://ollama:11434/v1
+    depends_on:
+      ollama:
+        condition: service_started
+
+  ollama:
+    image: docker.io/ollama/ollama:latest
+    ports:
+      - "${OLLAMA_BIND:-127.0.0.1}:11434:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    restart: unless-stopped
+
+volumes:
+  ollama-data:
