@@ -969,24 +969,38 @@ async def readiness_check() -> JSONResponse:
     result = check_readiness()
     return JSONResponse(status_code=200 if result.get("ready") else 503, content=result)
 
+def _is_in_docker() -> bool:
+    if os.path.exists("/.dockerenv"):
+        return True
+    try:
+        with open("/proc/1/cgroup", "r", encoding="utf-8", errors="ignore") as fh:
+            cg = fh.read()
+        return any(marker in cg for marker in ("docker", "containerd", "kubepods"))
+    except Exception:
+        return False
+
+
+def _resolve_ollama_v1_url() -> str:
+    raw = (os.getenv("OLLAMA_BASE_URL") or os.getenv("OLLAMA_URL") or "").strip()
+    if raw:
+        base = raw.rstrip("/")
+        if not base.endswith("/v1"):
+            base = f"{base}/v1"
+        return base
+    llm_host = (os.getenv("LLM_HOST") or "").strip()
+    if llm_host and llm_host not in ("localhost", "127.0.0.1"):
+        return f"http://{llm_host}:11434/v1"
+    if _is_in_docker():
+        return "http://host.docker.internal:11434/v1"
+    return "http://127.0.0.1:11434/v1"
+
+
 @app.get("/api/runtime")
 async def runtime_info() -> Dict[str, object]:
-    in_docker = os.path.exists("/.dockerenv")
-    if not in_docker:
-        try:
-            with open("/proc/1/cgroup", "r", encoding="utf-8", errors="ignore") as fh:
-                cg = fh.read()
-            in_docker = any(marker in cg for marker in ("docker", "containerd", "kubepods"))
-        except Exception:
-            in_docker = False
-    ollama_url = (
-        os.getenv("OLLAMA_BASE_URL")
-        or os.getenv("OLLAMA_URL")
-        or ("http://host.docker.internal:11434/v1" if in_docker else "http://127.0.0.1:11434/v1")
-    )
+    in_docker = _is_in_docker()
     return {
         "in_docker": in_docker,
-        "ollama_base_url": ollama_url,
+        "ollama_base_url": _resolve_ollama_v1_url(),
     }
 
 # ========= LIFECYCLE =========
@@ -1060,21 +1074,27 @@ async def _startup_event():
             import json as _json, httpx as _httpx
             from core.database import SessionLocal as _SL, ModelEndpoint as _ME
             from src.settings import load_settings as _ls, save_settings as _ss
+            ollama_base = _resolve_ollama_v1_url()
+            preferred_model = (os.getenv("OLLAMA_MODEL") or os.getenv("DEFAULT_MODEL") or "").strip()
             async with _httpx.AsyncClient(timeout=2.0) as client:
                 try:
-                    resp = await client.get("http://localhost:11434/v1/models")
+                    resp = await client.get(f"{ollama_base}/models")
                     if resp.status_code == 200:
                         data = resp.json()
-                        m_list = [m["id"] for m in data.get("data", [])]
+                        m_list = [m["id"] for m in data.get("data", []) if isinstance(m, dict) and m.get("id")]
                         if m_list:
+                            preferred_fast = ["qwen2.5-coder:1.5b", "llama3.2:1b", "deepseek-r1:1.5b", "qwen2.5-coder:3b"]
+                            m_list.sort(key=lambda m: (preferred_fast.index(m) if m in preferred_fast else 99))
                             db = _SL()
                             try:
-                                ep = db.query(_ME).filter(_ME.base_url.like("%11434%")).first()
+                                ep = db.query(_ME).filter(
+                                    (_ME.id == "ollama-local") | (_ME.base_url.like("%11434%"))
+                                ).first()
                                 if not ep:
                                     ep = _ME(
                                         id="ollama-local",
                                         name="Local Ollama (ODIN LLM)",
-                                        base_url="http://localhost:11434/v1",
+                                        base_url=ollama_base,
                                         is_enabled=True,
                                         model_type="llm",
                                         endpoint_kind="local",
@@ -1085,16 +1105,23 @@ async def _startup_event():
                                     )
                                     db.add(ep)
                                     db.commit()
-                                    logger.info("Auto-registered local Ollama endpoint with models: %s", m_list)
+                                    logger.info("Auto-registered Ollama endpoint (%s) with models: %s", ollama_base, m_list)
                                 else:
+                                    ep.base_url = ollama_base
                                     ep.cached_models = _json.dumps(m_list)
                                     db.commit()
-                                
+
                                 settings = _ls()
-                                if not settings.get("default_endpoint_id") or not settings.get("default_model"):
+                                selected_model = (
+                                    preferred_model
+                                    if preferred_model and preferred_model in m_list
+                                    else m_list[0]
+                                )
+                                if not settings.get("default_endpoint_id"):
                                     settings["default_endpoint_id"] = ep.id
-                                    settings["default_model"] = m_list[0]
-                                    _ss(settings)
+                                if not settings.get("default_model") or settings.get("default_model") not in m_list:
+                                    settings["default_model"] = selected_model
+                                _ss(settings)
                             finally:
                                 db.close()
                 except Exception:
