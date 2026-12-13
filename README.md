@@ -237,10 +237,11 @@ Docker Compose runs the ODIN backend (`odysseus`), persistent ChromaDB (`chromad
      ```
      *(Or use standalone `docker compose -f docker-compose.gpu-amd.yml up -d --build`.)*
 
-4. **Index the MRPL dataset into ChromaDB:**
+4. **Index the knowledge base (all organizations) into ChromaDB:**
    ```bash
-   docker compose exec odysseus python scripts/index_documents.py
+   docker compose exec odysseus python scripts/index_documents.py --reindex
    ```
+   Re-run this whenever you add or change documents in `data/knowledge_base/`.
 
 5. **Verify persistence & logs:**
    - ChromaDB persists to `${CHROMADB_DATA_DIR:-./data/chroma}` mounted at `/data` inside the `chromadb` container.
@@ -256,7 +257,9 @@ All settings live in `.env` (copied from [`.env.example`](.env.example)).
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `MRPL_AIRGAP_ENFORCED` | `true` | Blocks live web search fallback in chat |
+| `ORG_NAME` / `ORG_FULL_NAME` / `ORG_INDUSTRY` | `Default` | Organization this deployment serves (prompts, API title) |
+| `ODIN_ACTIVE_ORGANIZATION` | *(empty)* | Lock every search to one organization folder |
+| `ODIN_AIRGAP_ENFORCED` | `true` | Blocks live web search fallback in chat (legacy name `MRPL_AIRGAP_ENFORCED` still works) |
 | `ALLOW_EXTERNAL_LLM_APIS` | `false` | Restricts inference to local/on-prem endpoints |
 | `APP_BIND` / `APP_PORT` | `127.0.0.1` / `7000` | Backend bind address and port |
 | `LLM_HOST` | `localhost` | Default host scanned for native local LLM servers |
@@ -273,7 +276,7 @@ All settings live in `.env` (copied from [`.env.example`](.env.example)).
 | `AUTH_ENABLED` | `true` | Enables login and departmental RBAC |
 | `ODYSSEUS_ADMIN_USER` | `admin` | Initial admin username seeded by `setup.py` |
 | `ODYSSEUS_ADMIN_PASSWORD` | *(empty)* | Optional initial admin password (prompted/generated if empty) |
-| `MRPL_AUDIT_LOG_PATH` | `./data/audit_trail.jsonl` | Path to SHA-256 Merkle DAG audit trail file |
+| `ODIN_AUDIT_LOG_PATH` | `./data/audit_trail.jsonl` | Path to SHA-256 Merkle DAG audit trail file |
 | `ODYSSEUS_CHAT_UPLOAD_MAX_BYTES` | `52428800` | Max attachment upload size (50 MB for P&ID scans) |
 
 ---
@@ -313,7 +316,27 @@ All settings live in `.env` (copied from [`.env.example`](.env.example)).
 
 ODIN ships with the synthetic MRPL industrial corpus at [`data/knowledge_base/mrpl_refinery_300page_corpus.json`](data/knowledge_base/mrpl_refinery_300page_corpus.json) (~3,558 structured records across equipment registries, P&ID graphs, SCADA telemetry, SOPs, corrosion logs, HAZOP worksheets, SAP work orders, and SIS matrices).
 
-### Index the Default MRPL Knowledge Base
+### Using ODIN for any company (multi-organization knowledge base)
+
+ODIN is not tied to MRPL. Every subfolder of `data/knowledge_base/` is one organization:
+
+```
+data/knowledge_base/
+├── mrpl/                 <- organization "mrpl"
+│   └── mrpl_refinery_300page_corpus.json
+├── acme_power/           <- organization "acme_power"
+│   ├── hr_policy.pdf
+│   └── assets.csv
+└── handbook.md           <- files at the root belong to ORG_NAME
+```
+
+- Each indexed chunk is tagged with an `organization` field.
+- If a question names a company ("What is Acme Power's leave policy?"), retrieval is limited to that company's documents, so answers never mix companies.
+- Set `ODIN_ACTIVE_ORGANIZATION=acme_power` to lock a deployment to one company.
+- Structured data works for any company: a JSON file shaped like `{"section": [{...}, ...]}` (or a plain list of objects) and any CSV with a header row are indexed **one record per row**, so exact IDs (`WO-1001`, `EMP-042`, a SKU…) are found reliably. Other files are chunked as text.
+- After adding a company folder, run `python scripts/index_documents.py --reindex` (or the Docker command below).
+
+### Index the Default Knowledge Base
 Make sure ChromaDB is running first, then run:
 ```bash
 python scripts/index_documents.py

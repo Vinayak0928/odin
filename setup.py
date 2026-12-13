@@ -256,7 +256,7 @@ def init_rag_collections():
                 for f in files
             )
             if has_files:
-                print(f"  [info] Indexing MRPL knowledge base from {kb_dir}...")
+                print(f"  [info] Indexing knowledge base from {kb_dir} (one organization per subfolder)...")
                 res = rag.index_personal_documents(kb_dir)
                 if res.get("success"):
                     print(f"  [ok] Indexed {res.get('indexed_count', 0)} records/chunks")
@@ -278,7 +278,7 @@ def main():
     if args.non_interactive:
         os.environ["ODYSSEUS_SKIP_ADMIN_PROMPT"] = "1"
 
-    print("\n=== ODIN (MRPL Sovereign AI Workbench) Setup ===\n")
+    print("\n=== ODIN (Sovereign AI Workbench) Setup ===\n")
 
     # Load .env so pre-seeded ODYSSEUS_ADMIN_USER / ODYSSEUS_ADMIN_PASSWORD (and
     # other deployment vars) are honored on native installs, not just when they

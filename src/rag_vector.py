@@ -71,150 +71,180 @@ def _rewrite_owner_path(value: str, path_map: Dict[str, str], path_prefixes: Lis
             return new_abs + abs_value[len(old_abs):]
     return value
 
-def _parse_mrpl_json_records(
-    content: str,
+# Friendly labels for well-known section names. Anything not listed here is
+# labelled automatically ("work_orders" -> "Work Orders"), so a new company's
+# dataset needs no code changes.
+KNOWN_SECTION_LABELS = {
+    "metadata": "Dataset Metadata",
+    "line_lists_and_tag_registry": "Equipment / Tag Registry",
+    "pid_graph_connectivity": "P&ID Graph Connectivity",
+    "scada_telemetry_historical_blocks": "SCADA Historical Telemetry",
+    "sop_and_safety_procedures": "SOP and Safety Procedures",
+    "inspection_corrosion_logs": "Inspection and Corrosion Logs",
+    "hazop_risk_assessment_worksheets": "HAZOP Risk Assessment",
+    "maintenance_work_orders": "Maintenance Work Orders",
+    "cause_and_effect_sis_matrix": "Cause and Effect / SIS Matrix",
+}
+
+# Fields that usually identify a record. Generic names (id, code, name...) let
+# any company's data get stable ids and exact-match boosts.
+IDENTIFIER_FIELDS = [
+    "tag_id", "sop_id", "cml_number", "worksheet_id", "sap_work_order_num",
+    "sap_work_order_number", "work_order", "interlock_tag", "connection_id",
+    "equipment_tag", "from_tag", "to_tag", "unit_id", "unit", "unit_name",
+    "equipment_class",
+    # generic, company-agnostic identifiers
+    "id", "record_id", "code", "sku", "asset_id", "employee_id", "policy_id",
+    "document_id", "ticket_id", "invoice_no", "customer_id", "name", "title",
+]
+
+# Cap on records turned into individual documents per file. Larger files fall
+# back to ordinary chunking so a huge export cannot flood the vector store.
+MAX_STRUCTURED_RECORDS = int(os.getenv("ODIN_MAX_STRUCTURED_RECORDS", "50000"))
+
+
+def _sections_from_json(data: Any, filename: str) -> Optional[Dict[str, list]]:
+    """
+    Return {section_name: [record_dict, ...]} if ``data`` looks like a
+    structured dataset, else None (caller falls back to text chunking).
+
+    Accepted shapes:
+      {"section_a": [{...}, ...], "metadata": {...}}   -> sections by key
+      [{...}, {...}]                                   -> one section (file stem)
+    """
+    stem = Path(filename).stem
+    if isinstance(data, list):
+        recs = [r for r in data if isinstance(r, dict)]
+        return {stem: recs} if recs and len(recs) >= max(1, len(data) // 2) else None
+    if isinstance(data, dict):
+        sections = {}
+        for key, value in data.items():
+            if isinstance(value, list):
+                recs = [r for r in value if isinstance(r, dict)]
+                if recs:
+                    sections[key] = recs
+            elif isinstance(value, dict) and key == "metadata":
+                sections[key] = [value]
+        # Need at least one real list-of-records section to count as structured.
+        if any(k != "metadata" for k in sections):
+            return sections
+    return None
+
+
+def _records_to_documents(
+    sections: Dict[str, list],
     filename: str,
     source_path: str,
     owner: Optional[str] = None,
+    organization: Optional[str] = None,
+    org_label: Optional[str] = None,
 ) -> List[tuple]:
-    """
-    Convert the MRPL structured JSON corpus into logical RAG documents.
-
-    Each structured record becomes one RAG document instead of being
-    split into arbitrary character-based chunks.
-    """
-    try:
-        data = json.loads(content)
-    except json.JSONDecodeError as e:
-        logger.error("Failed to parse MRPL JSON %s: %s", filename, e)
-        return []
-
+    """Turn {section: [records]} into one RAG document per record."""
     documents = []
+    org_slug = organization or "default"
+    org_label = org_label or org_slug
 
-    section_labels = {
-        "metadata": "MRPL Dataset Metadata",
-        "line_lists_and_tag_registry": "Equipment / Tag Registry",
-        "pid_graph_connectivity": "P&ID Graph Connectivity",
-        "scada_telemetry_historical_blocks": "SCADA Historical Telemetry",
-        "sop_and_safety_procedures": "SOP and Safety Procedures",
-        "inspection_corrosion_logs": "Inspection and Corrosion Logs",
-        "hazop_risk_assessment_worksheets": "HAZOP Risk Assessment",
-        "maintenance_work_orders": "Maintenance Work Orders",
-        "cause_and_effect_sis_matrix": "Cause and Effect / SIS Matrix",
-    }
-
-    identifier_fields = [
-        "tag_id",
-        "sop_id",
-        "cml_number",
-        "worksheet_id",
-        "sap_work_order_num",
-        "sap_work_order_number",
-        "work_order",
-        "interlock_tag",
-        "connection_id",
-        "equipment_tag",
-        "from_tag",
-        "to_tag",
-        "unit_id",
-        "unit",
-        "unit_name",
-        "equipment_class",
-    ]
-
-    for section, records in data.items():
-
-        # metadata is a dictionary, while the other sections
-        # are generally lists of records.
-        if isinstance(records, dict):
-            records = [records]
-
-        if not isinstance(records, list):
-            continue
-
-        section_label = section_labels.get(
-            section,
-            section.replace("_", " ").title()
-        )
+    for section, records in sections.items():
+        section_label = KNOWN_SECTION_LABELS.get(section, section.replace("_", " ").title())
 
         for index, record in enumerate(records):
-
             if not isinstance(record, dict):
                 continue
 
-            # Convert the structured record into readable text.
             fields = []
-
             for key, value in record.items():
-                readable_key = key.replace("_", " ").title()
-
+                readable_key = str(key).replace("_", " ").title()
                 if isinstance(value, (dict, list)):
-                    value_text = json.dumps(
-                        value,
-                        ensure_ascii=False,
-                        separators=(", ", ": "),
-                    )
+                    value_text = json.dumps(value, ensure_ascii=False, separators=(", ", ": "))
                 else:
                     value_text = str(value)
-
-                fields.append(
-                    f"{readable_key}: {value_text}"
-                )
+                fields.append(f"{readable_key}: {value_text}")
 
             document_text = (
-                f"MRPL Section: {section_label}\n"
+                f"Organization: {org_label}\n"
+                f"Section: {section_label}\n"
                 f"Record Index: {index}\n\n"
                 + "\n".join(fields)
             )
 
-            # Metadata stored alongside the embedding.
             metadata = {
                 "source": source_path,
                 "filename": filename,
                 "section": section,
                 "section_label": section_label,
                 "record_index": index,
-                "type": ".json",
+                "type": Path(filename).suffix.lower() or ".json",
+                "organization": org_slug,
             }
 
-            # Preserve important identifiers as Chroma metadata.
-            for field in identifier_fields:
+            stable_identifier = None
+            for field in IDENTIFIER_FIELDS:
                 value = record.get(field)
-
-                if value is not None:
-                    if isinstance(value, (str, int, float, bool)):
-                        metadata[field] = value
+                if value is not None and isinstance(value, (str, int, float, bool)):
+                    metadata.setdefault(field, value)
+                    if stable_identifier is None:
+                        stable_identifier = str(value)
 
             if owner:
                 metadata["owner"] = owner
 
-            # Generate a stable record identifier.
-            stable_identifier = None
+            # Prefix with the organization so two companies using the same
+            # record ids (e.g. "WO-1001") never de-duplicate each other.
+            metadata["record_id"] = f"{org_slug}_{section}_{stable_identifier or index}"
+            documents.append((document_text, metadata))
 
-            for field in identifier_fields:
-                if record.get(field) is not None:
-                    stable_identifier = str(record[field])
-                    break
-
-            if stable_identifier:
-                record_id = (
-                    f"mrpl_{section}_{stable_identifier}"
-                )
-            else:
-                record_id = f"mrpl_{section}_{index}"
-
-            metadata["record_id"] = record_id
-
-            documents.append(
-                (document_text, metadata)
-            )
-
-    logger.info(
-        "Parsed MRPL structured corpus: %d logical records",
-        len(documents),
-    )
-
+    logger.info("Parsed structured dataset %s for org=%s: %d records", filename, org_slug, len(documents))
     return documents
+
+
+def _parse_structured_json_records(
+    content: str,
+    filename: str,
+    source_path: str,
+    owner: Optional[str] = None,
+    organization: Optional[str] = None,
+    org_label: Optional[str] = None,
+) -> List[tuple]:
+    """Structured JSON -> one document per record. Returns [] if not structured."""
+    try:
+        data = json.loads(content)
+    except json.JSONDecodeError as e:
+        logger.warning("Not valid JSON, will chunk as text: %s (%s)", filename, e)
+        return []
+    sections = _sections_from_json(data, filename)
+    if not sections:
+        return []
+    if sum(len(v) for v in sections.values()) > MAX_STRUCTURED_RECORDS:
+        return []
+    return _records_to_documents(sections, filename, source_path, owner, organization, org_label)
+
+
+def _parse_structured_csv_records(
+    content: str,
+    filename: str,
+    source_path: str,
+    owner: Optional[str] = None,
+    organization: Optional[str] = None,
+    org_label: Optional[str] = None,
+) -> List[tuple]:
+    """CSV with a header row -> one document per row. Returns [] on failure."""
+    import csv
+    import io
+    try:
+        rows = list(csv.DictReader(io.StringIO(content)))
+    except Exception as e:  # malformed CSV
+        logger.warning("CSV parse failed, will chunk as text: %s (%s)", filename, e)
+        return []
+    rows = [{k: v for k, v in r.items() if k} for r in rows if r]
+    if not rows or len(rows) > MAX_STRUCTURED_RECORDS:
+        return []
+    return _records_to_documents({Path(filename).stem: rows}, filename, source_path, owner, organization, org_label)
+
+
+# Backwards-compatible name used by older scripts.
+_parse_mrpl_json_records = _parse_structured_json_records
+
+
 class VectorRAG:
     """RAG system using ChromaDB vector storage with hybrid search."""
 
@@ -231,6 +261,42 @@ class VectorRAG:
     # ------------------------------------------------------------------
     # Initialization
     # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
+    # Organization helpers (multi-company knowledge base)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _organization_for(file_path: str, index_root: str) -> str:
+        """Files under data/knowledge_base/<org>/ belong to <org>; else ORG_NAME."""
+        from core.org_profile import get_org_profile, knowledge_base_dir, organization_from_path
+        kb = os.path.abspath(knowledge_base_dir())
+        fp = os.path.abspath(file_path)
+        if fp == kb or fp.startswith(kb + os.sep):
+            return organization_from_path(fp, kb)
+        return get_org_profile().slug
+
+    def _index_has_organization_tags(self) -> bool:
+        """True once any indexed chunk carries an organization tag (cached)."""
+        if getattr(self, "_org_tags_seen", False):
+            return True
+        for lane in self._lanes or []:
+            try:
+                res = lane.collection.get(where={"organization": {"$ne": ""}}, limit=1)
+                if res and res.get("ids"):
+                    self._org_tags_seen = True
+                    return True
+            except Exception as e:
+                logger.debug("organization tag probe failed on %s: %s", getattr(lane, "name", "?"), e)
+        return False
+
+    @staticmethod
+    def _organization_label(org_slug: str) -> str:
+        from core.org_profile import get_org_profile
+        profile = get_org_profile()
+        if org_slug == profile.slug:
+            return profile.display
+        return org_slug.replace("_", " ").upper() if len(org_slug) <= 6 else org_slug.replace("_", " ").title()
 
     def _initialize_system(self) -> bool:
         try:
@@ -527,7 +593,18 @@ class VectorRAG:
     # Search — hybrid: vector similarity + keyword overlap
     # ------------------------------------------------------------------
 
-    def search(self, query: str, k: int = 5, owner: Optional[str] = None) -> List[Dict[str, Any]]:
+    def search(
+        self,
+        query: str,
+        k: int = 5,
+        owner: Optional[str] = None,
+        organization: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Hybrid search. ``organization`` limits results to one company's
+        documents; when omitted it is detected from the question (a known
+        organization named in it) or from ODIN_ACTIVE_ORGANIZATION.
+        """
         if not self.healthy:
             return []
         if not query or not isinstance(query, str):
@@ -536,7 +613,28 @@ class VectorRAG:
             return []
 
         try:
-            where_filter = {"owner": owner} if owner else None
+            if organization is None:
+                from core.org_profile import detect_organization
+                organization = detect_organization(query)
+            if organization and not self._index_has_organization_tags():
+                # Index built before multi-company support: nothing carries an
+                # organization tag, so a scoped search would always be empty.
+                logger.warning(
+                    "RAG index has no organization tags; searching all documents. "
+                    "Run `python scripts/index_documents.py --rebuild` to enable company scoping."
+                )
+                organization = None
+            if organization:
+                logger.info("RAG search scoped to organization=%s", organization)
+
+            def _combine(*clauses):
+                clauses = [c for c in clauses if c]
+                if not clauses:
+                    return None
+                return clauses[0] if len(clauses) == 1 else {"$and": clauses}
+
+            org_clause = {"organization": organization} if organization else None
+            where_filter = _combine({"owner": owner} if owner else None, org_clause)
             query_lower = query.lower()
             query_tokens = set(re.findall(r"[A-Za-z0-9_\-]+", query_lower))
             stop_words = {
@@ -562,6 +660,8 @@ class VectorRAG:
                                 for i, doc_id in enumerate(res["ids"]):
                                     meta = res["metadatas"][i] or {}
                                     if owner and meta.get("owner") and meta.get("owner") != owner:
+                                        continue
+                                    if organization and meta.get("organization") != organization:
                                         continue
                                     exact_matches.append({
                                         "id": doc_id,
@@ -596,9 +696,11 @@ class VectorRAG:
                 for target_sec in targeted_sections:
                     for lane in self._lanes:
                         try:
-                            sec_where = {"section": target_sec}
-                            if owner:
-                                sec_where = {"$and": [{"section": target_sec}, {"owner": owner}]}
+                            sec_where = _combine(
+                                {"section": target_sec},
+                                {"owner": owner} if owner else None,
+                                org_clause,
+                            )
                             s_res = lane.collection.get(where=sec_where, limit=100)
                             if s_res and s_res.get("ids"):
                                 for i, doc_id in enumerate(s_res["ids"]):
@@ -707,8 +809,9 @@ class VectorRAG:
                 candidates = section_matches + candidates
 
             # If owner filter was restrictive and found fewer than k results, fallback to global/unowned
+            # (organization scope is kept: never mix in another company's data)
             if owner and len(candidates) < k:
-                more = _query_and_collect(None)
+                more = _query_and_collect(org_clause)
                 candidates.extend(more)
 
             # Deduplicate by logical record_id or content hash so identical multi-owner rows don't repeat
@@ -728,10 +831,27 @@ class VectorRAG:
             return top
 
         except Exception as e:
+            # The collection may have been deleted/recreated by another process
+            # (e.g. `index_documents.py --rebuild` while the app is running).
+            # Reconnect once and retry instead of failing until a restart.
+            msg = str(e).lower()
+            if not getattr(self, "_reconnecting", False) and (
+                "does not exist" in msg or "not found" in msg or "notfound" in type(e).__name__.lower()
+            ):
+                logger.warning("RAG collection changed underneath us (%s); reconnecting", e)
+                self._reconnecting = True
+                try:
+                    self._org_tags_seen = False
+                    if self._initialize_system():
+                        return self.search(query, k, owner=owner, organization=organization)
+                finally:
+                    self._reconnecting = False
             logger.error(f"search failed: {e}")
-            return self._keyword_search_fallback(query, k, owner=owner)
+            return self._keyword_search_fallback(query, k, owner=owner, organization=organization)
 
-    def _keyword_search_fallback(self, query: str, k: int = 5, owner: Optional[str] = None) -> List[Dict[str, Any]]:
+    def _keyword_search_fallback(
+        self, query: str, k: int = 5, owner: Optional[str] = None, organization: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
         try:
             if not self._active_collections():
                 return []
@@ -747,6 +867,8 @@ class VectorRAG:
                 for i, doc in enumerate(all_docs["documents"]):
                     meta = all_docs["metadatas"][i]
                     if owner and meta.get("owner") != owner:
+                        continue
+                    if organization and (meta or {}).get("organization") != organization:
                         continue
                     doc_lower = doc.lower()
                     score = sum(1 for w in query_words if w in doc_lower)
@@ -794,6 +916,7 @@ class VectorRAG:
                 (lane.collection for lane in self._lanes if lane.name == LANE_FASTEMBED),
                 self._lanes[0].collection if self._lanes else None,
             )
+            self._org_tags_seen = False
             self._healthy = True
             return True
         except Exception as e:
@@ -857,33 +980,44 @@ class VectorRAG:
                         if not content or not content.strip():
                             continue
 
+                        organization = self._organization_for(fpath, directory)
                         meta = {
                             'source': fpath,
                             'filename': fname,
                             'directory': root,
                             'type': ext,
+                            'organization': organization,
                         }
 
                         if owner:
                             meta['owner'] = owner
 
                         # ----------------------------------------------------------
+                        # Structured ingestion (any company): JSON datasets and
+                        # CSV tables become one RAG document per record so
+                        # answers can cite exact rows. Anything that is not
+                        # record-shaped falls through to text chunking.
                         # ----------------------------------------------------------
-                        # Structured MRPL JSON ingestion
-                        # ----------------------------------------------------------
-                        if (
-                            ext == ".json"
-                            and fname.lower() == "mrpl_refinery_300page_corpus.json"
-                        ):
-                            structured_docs = _parse_mrpl_json_records(
+                        structured_docs = []
+                        if ext in (".json", ".csv"):
+                            parser = (
+                                _parse_structured_json_records
+                                if ext == ".json"
+                                else _parse_structured_csv_records
+                            )
+                            structured_docs = parser(
                                 content=content,
                                 filename=fname,
                                 source_path=fpath,
                                 owner=owner,
+                                organization=organization,
+                                org_label=self._organization_label(organization),
                             )
 
+                        if structured_docs:
                             logger.info(
-                                "Indexing structured MRPL corpus: %d records",
+                                "Indexing structured %s: %d records",
+                                fname,
                                 len(structured_docs),
                             )
 

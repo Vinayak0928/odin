@@ -511,7 +511,7 @@ _DOMAIN_RULES = {
 - To query or control a configured service integration (Home Assistant, Miniflux, Gitea, Linkding, Jellyfin, or any other registered service), use `api_call` with the integration name, HTTP method, path, and optional JSON body.
 - Do not use shell, curl, or `app_api` to reach a user's connected integration when `api_call` is available.""",
     "industrial_engineering": """\
-## Industrial & Refinery Engineering rules (SIH26117 MRPL)
+## Industrial & Engineering tool rules
 - Use `calc_vessel_thickness_api510` for pressure vessel minimum thickness, corrosion rate, and remaining life per ASME Sec VIII / API 510.
 - Use `calc_pipe_thickness_api570` for process piping retirement thickness and Barlow formula calculations per API 570.
 - Use `calc_pump_hydraulics` for flow rate, Darcy head loss, and NPSHa cavitation checks per API 610.

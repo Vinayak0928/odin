@@ -370,6 +370,22 @@ class ChatProcessor:
                     # Keep top 3 most relevant items to ensure fast CPU prompt evaluation
                     relevant.sort(key=lambda r: r.get("similarity", 0), reverse=True)
                     relevant = relevant[:3]
+                    if not relevant:
+                        # Nothing in the knowledge base matched. Tell the model so it
+                        # does not fill the gap with generic "typical" values.
+                        logger.info("RAG: no results above threshold %s", self.RAG_SIMILARITY_THRESHOLD)
+                        preface.append({
+                            "role": "system",
+                            "content": (
+                                "Knowledge base check: the organization's knowledge base was searched "
+                                "for the user's question and returned no matching documents. If the "
+                                "question asks for organization-specific data (equipment, procedures, "
+                                "figures, records), tell the user this information is not in the "
+                                "knowledge base and suggest adding the relevant document. Do not guess "
+                                "or give typical values as if they were the organization's data. "
+                                "General-knowledge questions may still be answered normally."
+                            ),
+                        })
                     if relevant:
                         logger.info(f"RAG: {len(relevant)} results above threshold {self.RAG_SIMILARITY_THRESHOLD}")
                         rag_sources = [
@@ -380,16 +396,35 @@ class ChatProcessor:
                             }
                             for r in relevant
                         ]
+                        from core.org_profile import get_org_profile
+                        _org = get_org_profile()
                         doc_texts = []
                         for s, r in zip(rag_sources, relevant):
                             doc_text = r["document"].strip()
                             if len(doc_text) > 800:
                                 doc_text = doc_text[:800] + "\n..."
-                            doc_texts.append(f"[{s['filename']}]\n{doc_text}")
+                            _doc_org = (r.get("metadata") or {}).get("organization") or _org.slug
+                            s["organization"] = _doc_org
+                            doc_texts.append(f"[organization: {_doc_org} | file: {s['filename']}]\n{doc_text}")
 
+                        preface.append({
+                            "role": "system",
+                            "content": (
+                                f"You are ODIN, the document assistant for {_org.display}"
+                                + (f" ({_org.industry})" if _org.industry else "")
+                                + ". Retrieved knowledge-base excerpts follow; each is tagged with the "
+                                "organization it belongs to. Answer organization-specific questions only "
+                                "from excerpts of the organization the user is asking about. If the "
+                                "excerpts do not cover exactly what was asked (for example a different "
+                                "equipment tag, unit or document), say clearly that the knowledge base "
+                                "has no record of it, then list the closest matching records as "
+                                "suggestions. Never present a near match as the answer and never invent "
+                                "facility-specific figures."
+                            ),
+                        })
                         rag_content = "Relevant documents:\n\n" + "\n\n---\n\n".join(doc_texts)
-                        if len(rag_content) > 3000:
-                            rag_content = rag_content[:3000] + "\n[Truncated]"
+                        if len(rag_content) > 3500:
+                            rag_content = rag_content[:3500] + "\n[Truncated]"
                         preface.append(untrusted_context_message(
                             "retrieved documents",
                             rag_content,

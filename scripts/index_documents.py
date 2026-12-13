@@ -1,8 +1,9 @@
 """
 index_documents.py
 
-A standalone script to index documents from the personal_docs directory
-into the vector database using RAGManager. This script scans for text files,
+A standalone script to index documents (default: data/knowledge_base) into the
+vector database using RAGManager. Each subfolder of data/knowledge_base is
+treated as a separate organization (see core/org_profile.py). This script scans for text files,
 processes them with proper chunking, and adds them to the vector database
 with progress reporting and final statistics.
 
@@ -51,6 +52,12 @@ def parse_args():
         help="Optional owner username for document isolation",
     )
     parser.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="Wipe the whole document index first, then index from scratch "
+             "(use after moving between native and Docker runs, or to add company tags)",
+    )
+    parser.add_argument(
         "--reindex",
         action="store_true",
         help="Remove existing directory entries before indexing",
@@ -86,7 +93,12 @@ def main():
         logger.info(f"Please create the directory and add your documents: mkdir \"{docs_directory}\"")
         return 1
 
-    if args.reindex:
+    if args.rebuild:
+        logger.info("Wiping the document index (memories and tool index are kept)...")
+        if not rag_manager.vector_rag.rebuild_index():
+            logger.error("Could not wipe the document index; is ChromaDB running?")
+            return 1
+    elif args.reindex:
         logger.info(f"Removing prior entries for {docs_directory} before indexing...")
         rag_manager.vector_rag.remove_directory(docs_directory)
 
@@ -103,6 +115,22 @@ def main():
     if not files_to_index:
         logger.warning(f"No supported files found in '{docs_directory}' directory.")
         return 0
+
+    try:
+        from core.org_profile import knowledge_base_dir, organization_from_path, get_org_profile
+        kb = os.path.abspath(knowledge_base_dir())
+        orgs = {}
+        for fp in files_to_index:
+            fp_abs = os.path.abspath(str(fp))
+            org = (
+                organization_from_path(fp_abs, kb)
+                if fp_abs.startswith(kb + os.sep)
+                else get_org_profile().slug
+            )
+            orgs[org] = orgs.get(org, 0) + 1
+        logger.info("Organizations found (folder -> files): %s", orgs)
+    except Exception as e:  # informational only
+        logger.debug("organization summary skipped: %s", e)
 
     logger.info(f"Found {len(files_to_index)} file(s) to index:")
     for file_path in files_to_index:

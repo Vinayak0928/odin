@@ -40,12 +40,18 @@ services:
       - ODYSSEUS_ADMIN_PASSWORD=${ODYSSEUS_ADMIN_PASSWORD:-}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:7000,http://127.0.0.1:7000,http://localhost,http://127.0.0.1}
       - SECURE_COOKIES=${SECURE_COOKIES:-}
+      # Organization this deployment serves (see core/org_profile.py).
+      # Put each company's documents in data/knowledge_base/<company>/.
+      - ORG_NAME=${ORG_NAME:-Default}
+      - ORG_FULL_NAME=${ORG_FULL_NAME:-}
+      - ORG_INDUSTRY=${ORG_INDUSTRY:-}
+      - ODIN_ACTIVE_ORGANIZATION=${ODIN_ACTIVE_ORGANIZATION:-}
+      - ODIN_KNOWLEDGE_BASE_DIR=/app/data/knowledge_base
+      # Air-gap: the legacy MRPL_* names are still accepted as fallbacks.
+      - ODIN_AIRGAP_ENFORCED=${ODIN_AIRGAP_ENFORCED:-}
       - MRPL_AIRGAP_ENFORCED=${MRPL_AIRGAP_ENFORCED:-true}
-      - MRPL_EGRESS_POLICY=${MRPL_EGRESS_POLICY:-0-WAN_STRICT_AIRGAP}
+      - ODIN_AUDIT_LOG_PATH=/app/data/audit_trail.jsonl
       - ALLOW_EXTERNAL_LLM_APIS=${ALLOW_EXTERNAL_LLM_APIS:-false}
-      - MRPL_AUDIT_LOG_PATH=${MRPL_AUDIT_LOG_PATH:-/app/data/audit_trail.jsonl}
-      - DEFAULT_REGULATORY_CODE=${DEFAULT_REGULATORY_CODE:-OISD-105 / IBR / ASME BPVC / API 510}
-      - DEFAULT_REFINERY_UNIT=${DEFAULT_REFINERY_UNIT:-MRPL-CDU-VDU-101}
       - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-local_bge}
       - EMBEDDING_URL=${EMBEDDING_URL:-}
       - EMBEDDING_MODEL=${EMBEDDING_MODEL:-}

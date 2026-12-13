@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 from src.constants import DATA_DIR
 
 _repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_raw_audit_path = os.getenv("MRPL_AUDIT_LOG_PATH")
+_raw_audit_path = os.getenv("ODIN_AUDIT_LOG_PATH") or os.getenv("MRPL_AUDIT_LOG_PATH")
 if _raw_audit_path:
     DEFAULT_AUDIT_LOG_PATH = (
         _raw_audit_path

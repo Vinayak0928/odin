@@ -134,7 +134,7 @@ logger = logging.getLogger(__name__)
 # instead of the deprecated @app.on_event("startup"/"shutdown") decorators.
 app = FastAPI(
     title="ODIN (SIH26117)",
-    description="ODIN (Mangalore Refinery & Petrochemicals Limited) Confidential Industrial AI Workbench",
+    description=f"ODIN — Sovereign AI Workbench for {os.getenv('ORG_FULL_NAME') or os.getenv('ORG_NAME') or 'your organization'}",
     version="2.0.0",
 )
 
