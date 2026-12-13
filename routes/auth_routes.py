@@ -68,6 +68,21 @@ class CreateUserRequest(BaseModel):
     is_admin: bool = False
     department: Optional[str] = None
     clearance: Optional[str] = None
+    must_change_password: bool = False
+
+
+class CreateInviteRequest(BaseModel):
+    department: Optional[str] = "GENERAL_OPERATIONS"
+    clearance: Optional[str] = "UNCLASSIFIED"
+    expires_hours: int = 72
+    max_uses: int = 1
+    note: str = ""
+
+
+class AcceptInviteRequest(BaseModel):
+    token: str
+    username: str
+    password: str
 
 
 class UpdateDepartmentRequest(BaseModel):
@@ -232,7 +247,11 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             )
         except Exception:
             pass
-        return {"ok": True, "username": username}
+        return {
+            "ok": True,
+            "username": username,
+            "must_change_password": auth_manager.must_change_password(username),
+        }
 
     @router.post("/logout")
     async def logout(request: Request, response: Response):
@@ -374,6 +393,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             body.is_admin,
             department=body.department,
             clearance=body.clearance,
+            must_change_password=body.must_change_password,
         )
         if not ok:
             raise HTTPException(409, "Username already taken")
@@ -393,6 +413,102 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         except Exception:
             pass
         return {"ok": True}
+
+    @router.get("/invites")
+    async def list_invites(request: Request):
+        user = _get_current_user(request)
+        if not user or not auth_manager.is_admin(user):
+            raise HTTPException(403, "Admin only")
+        return {"invites": auth_manager.list_invites()}
+
+    @router.post("/invites")
+    async def create_invite(body: CreateInviteRequest, request: Request):
+        user = _get_current_user(request)
+        if not user or not auth_manager.is_admin(user):
+            raise HTTPException(403, "Admin only")
+        invite = await asyncio.to_thread(
+            auth_manager.create_invite,
+            user,
+            department=body.department,
+            clearance=body.clearance,
+            expires_hours=body.expires_hours,
+            max_uses=body.max_uses,
+            note=body.note,
+        )
+        try:
+            from core.audit_merkle import get_audit_log
+            get_audit_log().record_event(
+                user=user,
+                department=auth_manager.get_user_department(user),
+                action="INVITE_CREATED",
+                details={
+                    "invite_id": invite["id"],
+                    "department": invite["department"],
+                    "clearance": invite["clearance"],
+                    "max_uses": invite["max_uses"],
+                },
+            )
+        except Exception:
+            pass
+        return {"ok": True, "invite": invite}
+
+    @router.delete("/invites/{invite_id}")
+    async def revoke_invite(invite_id: str, request: Request):
+        user = _get_current_user(request)
+        if not user or not auth_manager.is_admin(user):
+            raise HTTPException(403, "Admin only")
+        ok = await asyncio.to_thread(auth_manager.revoke_invite, invite_id)
+        if not ok:
+            raise HTTPException(404, "Invite not found")
+        try:
+            from core.audit_merkle import get_audit_log
+            get_audit_log().record_event(
+                user=user,
+                department=auth_manager.get_user_department(user),
+                action="INVITE_REVOKED",
+                details={"invite_id": invite_id},
+            )
+        except Exception:
+            pass
+        return {"ok": True}
+
+    @router.get("/invite/{token}")
+    async def check_invite(token: str, request: Request):
+        if not _signup_limiter.check(request.client.host if request.client else "unknown"):
+            raise HTTPException(429, "Too many requests — try again later")
+        info = await asyncio.to_thread(auth_manager.validate_invite, token)
+        if not info:
+            raise HTTPException(404, "Invite is invalid or expired")
+        from core.org_profile import get_org_profile
+        return {"valid": True, "org_name": get_org_profile().display, **info}
+
+    @router.post("/accept-invite")
+    async def accept_invite(body: AcceptInviteRequest, request: Request):
+        if not _signup_limiter.check(request.client.host if request.client else "unknown"):
+            raise HTTPException(429, "Too many requests — try again later")
+        if not auth_manager.is_configured:
+            raise HTTPException(400, "Run setup first")
+        if len(body.password) < PASSWORD_MIN_LENGTH:
+            raise HTTPException(400, f"Password must be at least {PASSWORD_MIN_LENGTH} characters")
+        ok, detail = await asyncio.to_thread(
+            auth_manager.consume_invite,
+            body.token,
+            body.username,
+            body.password,
+        )
+        if not ok:
+            raise HTTPException(400, detail)
+        try:
+            from core.audit_merkle import get_audit_log
+            get_audit_log().record_event(
+                user=body.username.strip().lower(),
+                department=detail,
+                action="INVITE_ACCEPTED",
+                details={"ip": request.client.host if request.client else "unknown"},
+            )
+        except Exception:
+            pass
+        return {"ok": True, "department": detail}
 
     @router.put("/users/{username}/department")
     async def update_user_department(username: str, body: UpdateDepartmentRequest, request: Request):

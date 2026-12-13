@@ -127,6 +127,14 @@ export const SETTINGS_PANELS = Object.freeze([
     keywords: ['agent', 'tools'],
   }),
   definePanel({
+    id: 'knowledge-base',
+    label: 'Knowledge Base',
+    group: 'administration',
+    controller: 'admin',
+    adminOnly: true,
+    keywords: ['knowledge base', 'company', 'rag', 'upload', 'documents', 'vault', 'clearance'],
+  }),
+  definePanel({
     id: 'users',
     label: 'Users',
     group: 'administration',

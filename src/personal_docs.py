@@ -13,12 +13,12 @@ from src.markitdown_runtime import MARKITDOWN_EXTS
 logger = logging.getLogger(__name__)
 
 
-def extract_pdf_text(file_path: str) -> str:
-    """Extract text from a PDF file using pypdf, falling back to local OCR for scanned pages."""
+def extract_pdf_pages(file_path: str) -> List[Tuple[int, str]]:
+    """Extract ``(page_number, text)`` (1-based) from a PDF using pypdf + local OCR fallback."""
     try:
         from pypdf import PdfReader
         reader = PdfReader(file_path)
-        pages_text = []
+        pages_text: List[Tuple[int, str]] = []
         for i, page in enumerate(reader.pages):
             txt = (page.extract_text() or "").strip()
             if len(txt) < 50:
@@ -30,14 +30,22 @@ def extract_pdf_text(file_path: str) -> str:
                 except Exception:
                     pass
             if txt:
-                pages_text.append(txt)
-        return "\n\n".join(pages_text)
+                pages_text.append((i + 1, txt))
+        return pages_text
     except ImportError:
         logger.warning("pypdf not installed, cannot extract PDF text")
-        return ""
+        return []
     except Exception as e:
         logger.error(f"Failed to extract PDF text from {file_path}: {e}")
-        return ""
+        return []
+
+
+def extract_pdf_text(file_path: str) -> str:
+    """Extract text from a PDF file using pypdf, falling back to local OCR for scanned pages."""
+    return "\n\n".join(text for _page, text in extract_pdf_pages(file_path))
+
+
+_DEFAULT_EXTRACT_PDF_TEXT = extract_pdf_text
 
 
 def extract_office_text(file_path: str) -> str:
@@ -48,6 +56,23 @@ def extract_office_text(file_path: str) -> str:
     """
     from src.markitdown_runtime import convert_to_markdown
     return convert_to_markdown(file_path) or ""
+
+
+def extract_document_text(file_path: str, content_bytes: bytes | None = None) -> str:
+    """Extract plain text from any supported document format."""
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext == ".pdf":
+        return extract_pdf_text(file_path)
+    if ext in MARKITDOWN_EXTS:
+        return extract_office_text(file_path)
+    if content_bytes is not None:
+        return content_bytes.decode("utf-8-sig", errors="replace")
+    try:
+        with open(file_path, "r", encoding="utf-8-sig", errors="replace") as f:
+            return f.read()
+    except Exception as e:
+        logger.error(f"Failed to read text from {file_path}: {e}")
+        return ""
 
 
 @dataclass

@@ -13,7 +13,9 @@ Refinery operations in Public Sector Undertakings (PSUs) like **MRPL** require s
 **ODIN** is a **100% local-first, privacy-focused, air-gapped industrial AI workbench** powered exclusively by open-weight LLMs (via Ollama, vLLM, or llama.cpp) and local vector retrieval (ChromaDB + FastEmbed).
 
 ### Core Capabilities
-- **Hybrid RAG over MRPL Engineering Knowledge Base:** Combines dense semantic embeddings (local FastEmbed ONNX or Ollama HTTP embeddings) with keyword scoring over structured MRPL datasets (`data/knowledge_base/mrpl_refinery_300page_corpus.json` — equipment/tag registry, P&ID connectivity, SCADA blocks, SOPs, corrosion logs, HAZOP worksheets, SAP maintenance work orders, SIS cause-and-effect matrices) and user-uploaded PDFs/documents.
+- **Hybrid RAG over Company & Engineering Knowledge Bases:** Combines dense semantic embeddings (local FastEmbed ONNX or Ollama HTTP embeddings) with keyword scoring over structured datasets (`data/knowledge_base/mrpl_refinery_300page_corpus.json`), shared company documents uploaded via **Settings → Knowledge Base** (`.pdf` with page citations, `.docx`/`.pptx`/`.xlsx` via optional `markitdown`, `.csv`/`.json` row-by-row indexing, `.md`, `.txt`), and per-user personal RAG uploads.
+- **Departmental Vault & Clearance Enforcement in RAG:** `DEPARTMENT_PERMISSIONS` (`allowed_vaults` and `CLEARANCE_LEVELS`: `UNCLASSIFIED`, `CONFIDENTIAL_INTERNAL`, `RESTRICTED_ENGINEERING`, `SECRET_EXECUTIVE`) filter both agent tools and retrieved Company Knowledge Base chunks per employee.
+- **Employee Onboarding & Access Control:** Multi-user auth with TOTP 2FA, admin-issued **Invite Links** (pre-assigned department and clearance), and **forced password change on first login** (`must_change_password`), keeping open signup disabled by default.
 - **Industrial Engineering Calculation Engines:**
   - **API 510 Pressure Vessel Integrity:** ASME BPVC Section VIII Div 1 (`UG-27`) minimum thickness, corrosion rate (mpy), remaining safe life, and statutory inspection intervals.
   - **API 570 Process Piping Retirement:** ASME B31.3 Barlow circumferential thickness and Class 1/2/3 inspection interval caps.
@@ -75,7 +77,7 @@ Refinery operations in Public Sector Undertakings (PSUs) like **MRPL** require s
 | **Vector Store** | ChromaDB (`chromadb-client` 1.5.9 / `chromadb/chroma:1.5.9`) |
 | **Embeddings** | Local FastEmbed ONNX (`sentence-transformers/all-MiniLM-L6-v2`) or Ollama HTTP `/v1/embeddings` |
 | **Local LLM Serving** | Ollama (default), vLLM, or llama.cpp (OpenAI-compatible `/v1` API) |
-| **Document Parsing** | `pypdf`, `PyMuPDF`, `pypdfium2`, `rapidocr_onnxruntime` |
+| **Document Parsing** | `pypdf`, `PyMuPDF`, `pypdfium2`, `rapidocr_onnxruntime`, `markitdown` (optional `.docx`/`.pptx`/`.xlsx`) |
 | **Security & Audit** | `bcrypt`, `cryptography`, `pyotp`, SHA-256 Merkle DAG (`core/audit_merkle.py`) |
 
 ---
@@ -165,6 +167,8 @@ chmod +x setup.sh
    pip install -r requirements.txt
    # Required only when running ChromaDB locally without Docker:
    pip install chromadb
+   # Optional: enable .docx / .pptx / .xlsx / .xls / .epub extraction in RAG & uploads:
+   pip install "markitdown[docx,pptx,xlsx,xls]==0.1.6"
    ```
 
 3. **Create `.env` from template:**
@@ -197,6 +201,25 @@ chmod +x setup.sh
    Open [http://127.0.0.1:7000](http://127.0.0.1:7000) in your browser.
 
 > **1-Click Native Launchers:** You can also use `.\launch-windows.ps1` (Windows) or `./start-macos.sh` (macOS Apple Silicon; binds port `7860` by default to avoid macOS AirPlay on `7000`).
+
+#### Serving Employees on a Local Network (LAN / VPN, No Docker)
+- **Recommended (HTTPS reverse proxy):** Keep ODIN bound to `127.0.0.1:7000` (and ChromaDB on `127.0.0.1:8100`), terminate TLS in Caddy or Nginx on your server's LAN/VPN hostname, and set `ALLOWED_ORIGINS=https://odin.yourcompany.local` and `SECURE_COOKIES=true` in `.env`.
+- **Quick LAN testing over HTTP (Windows):**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\launch-windows.ps1 -BindHost 0.0.0.0 -Port 7000
+  ```
+  Add `http://<server-lan-ip>:7000` to `ALLOWED_ORIGINS` in `.env` while keeping `CHROMADB_BIND=127.0.0.1`.
+
+#### Remote / Mobile Access Behind Campus or Office Firewalls (Cloudflare Tunnel)
+If your server is behind a campus/office NAT or firewall (where LAN peer-to-peer traffic or port forwarding is blocked), you can expose ODIN over HTTPS using **Cloudflare Tunnel** while keeping ODIN bound strictly to `127.0.0.1:7000`:
+1. Start ODIN locally (`.\launch-windows.ps1`) and create/verify your **Admin** account at `http://127.0.0.1:7000` first.
+2. Install `cloudflared` (`winget install --id Cloudflare.cloudflared` on Windows) and open a second terminal:
+   ```powershell
+   cloudflared tunnel --protocol http2 --url http://127.0.0.1:7000
+   ```
+   *(Using `--protocol http2` ensures compatibility on networks that block outbound UDP/QUIC.)*
+3. Add the generated `https://...trycloudflare.com` URL to `ALLOWED_ORIGINS` in `.env` (keep `AUTH_ENABLED=true`, `LOCALHOST_BYPASS=false`, and leave `SECURE_COOKIES=` blank to auto-detect HTTPS via `X-Forwarded-Proto`, or set `SECURE_COOKIES=true`), then restart `.\launch-windows.ps1`.
+4. For a **permanent custom domain** (instead of a per-session `trycloudflare.com` URL), attach a domain to Cloudflare DNS and use a Named Tunnel (`cloudflared tunnel login`, `cloudflared tunnel create odin`, `cloudflared tunnel route dns odin odin.yourdomain.com`, `cloudflared tunnel run --protocol http2 --url http://127.0.0.1:7000 odin`).
 
 ---
 
@@ -297,8 +320,15 @@ All settings live in `.env` (copied from [`.env.example`](.env.example)).
 | `FASTEMBED_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | Local FastEmbed ONNX model (~50 MB) |
 | `EMBEDDING_URL` / `EMBEDDING_MODEL` | *(optional)* | HTTP embedding endpoint (e.g. `http://localhost:11434/v1/embeddings`) |
 | `RAG_SIMILARITY_THRESHOLD` | `0.25` | Minimum hybrid similarity score for RAG context injection |
+| `RAG_TOP_K` | `6` | Number of candidate chunks fetched per RAG query |
+| `RAG_MAX_RESULTS` | `5` | Maximum matching chunks injected into the prompt |
+| `RAG_CHUNK_MAX_CHARS` | `1200` | Maximum characters kept per retrieved chunk |
+| `RAG_CONTEXT_MAX_CHARS` | `6000` | Total character budget for retrieved RAG context per turn |
 | `DATABASE_URL` | `sqlite:///./data/app.db` | SQLAlchemy database URL (SQLite or PostgreSQL) |
 | `AUTH_ENABLED` | `true` | Enables login and departmental RBAC |
+| `LOCALHOST_BYPASS` | `false` | Keep `false` on shared/networked employee servers |
+| `ALLOWED_ORIGINS` | `http://localhost:7000,...` | Allowed browser origins (add your LAN/HTTPS URL when serving employees) |
+| `SECURE_COOKIES` | *(auto)* | Set `true` behind an HTTPS reverse proxy |
 | `ODIN_ADMIN_USER` | `admin` | Initial admin username seeded by `setup.py` |
 | `ODIN_ADMIN_PASSWORD` | *(empty)* | Optional initial admin password (prompted/generated if empty) |
 | `ODIN_AUDIT_LOG_PATH` | `./data/audit_trail.jsonl` | Path to SHA-256 Merkle DAG audit trail file |
@@ -371,7 +401,7 @@ python scripts/index_documents.py
 ```
 
 ### Index a Custom Dataset Directory
-Supported formats: `.json`, `.pdf`, `.txt`, `.md`, `.csv`, `.yaml`, `.yml`, `.py`, `.html`, `.js`.
+Supported formats: `.json`, `.pdf` (with page-number citations), `.txt`, `.md`, `.csv`, `.yaml`, `.yml`, `.py`, `.html`, `.css`, `.js`, plus `.docx`, `.pptx`, `.xlsx`, `.xls`, `.epub` when `markitdown` is installed.
 
 ```bash
 # Index a custom directory
@@ -392,7 +422,10 @@ docker compose restart odin
 
 `--reindex` only replaces chunks from the same directory path. Use `--rebuild` (wipes the document index and indexes from scratch) after switching between native and Docker runs, moving the project folder, or upgrading from an index built before multi-company support.
 
-You can also upload PDFs/documents directly in the Web UI (**Library / Personal Docs** panel) for automatic chunking and ChromaDB indexing.
+### Uploading & Managing Company Data via the Web UI
+- **Shared Company Knowledge Base (`Settings → Knowledge Base` — Admin only):** Upload company documents directly from the browser, select the target **Company** folder, **Vault** (e.g., `general`, `general_sops`, `pids`, `hazop_studies`, `board_memos`), and **Clearance** (`UNCLASSIFIED` through `SECRET_EXECUTIVE`). Files are saved under `data/knowledge_base/<company>/` with a hidden `.odin_kb_metadata.json` sidecar (so CLI `--reindex` / `--rebuild` preserves vault and clearance tags) and indexed in a background job so large uploads do not time out. Only employees whose department and clearance allow a document's vault/clearance can retrieve it in chat or see it in `/api/company-kb/files`.
+- **Personal Documents (`/api/personal/upload`):** Files uploaded via personal RAG routes are scoped to the uploader (`owner`) and remain private to that employee.
+- **Employee Onboarding (`Settings → Users` — Admin only):** Create employee accounts with an assigned department, clearance, and optional **Require password change on first login**, or generate single-use / time-limited **Employee Invite Links** (`/login?invite=...`) that pre-assign department and clearance without enabling open signup.
 
 ---
 
@@ -411,6 +444,16 @@ Interactive OpenAPI docs are available at `http://127.0.0.1:7000/docs` while the
 curl http://127.0.0.1:7000/api/health
 curl -b cookies.txt http://127.0.0.1:7000/api/ready
 ```
+
+### Company Knowledge Base & Employee Onboarding APIs
+- `GET /api/company-kb/status` — Knowledge base config, available vaults, clearance levels, and stats
+- `GET /api/company-kb/files` — Shared company files visible to the caller's department & clearance
+- `POST /api/company-kb/upload` *(Admin)* — Upload company documents with `organization`, `vault`, `clearance`, and background indexing
+- `POST /api/company-kb/reindex` *(Admin)* — Background reindex or full rebuild of `data/knowledge_base/`
+- `GET /api/company-kb/jobs/{job_id}` *(Admin)* — Poll background indexing job progress
+- `DELETE /api/company-kb/file` *(Admin)* — Remove a company document from disk, metadata sidecar, and ChromaDB
+- `GET / POST /api/auth/invites`, `DELETE /api/auth/invites/{invite_id}` *(Admin)* — Manage employee onboarding invite links
+- `GET /api/auth/invite/{token}`, `POST /api/auth/accept-invite` — Validate and redeem an employee invite link
 
 ### Industrial Engineering APIs (`/api/industrial/*`)
 - `GET /api/industrial/status`
@@ -454,8 +497,8 @@ curl http://127.0.0.1:7000/api/audit/verify
 ## 11. Running Automated Tests
 
 ```bash
-# Core industrial, audit, P&ID, RBAC, and RAG tests
-python -m pytest tests/test_industrial_calc.py tests/test_industrial_rbac.py tests/test_audit_merkle.py tests/test_audit_routes.py tests/test_pid_inspector.py tests/test_chroma_client.py tests/test_embedding_lanes.py tests/test_rag_index_hidden_dirs.py tests/test_rag_remove_directory_scope.py -q
+# Core industrial, audit, P&ID, RBAC, Company KB, invites, and RAG tests
+python -m pytest tests/test_company_kb_and_rbac.py tests/test_auth_invites_and_rotation.py tests/test_industrial_calc.py tests/test_industrial_rbac.py tests/test_audit_merkle.py tests/test_audit_routes.py tests/test_pid_inspector.py tests/test_chroma_client.py tests/test_embedding_lanes.py tests/test_rag_index_hidden_dirs.py tests/test_rag_remove_directory_scope.py -q
 
 # Full test suite
 python -m pytest -q

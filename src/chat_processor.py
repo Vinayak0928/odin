@@ -90,6 +90,10 @@ class ChatProcessor:
 
     # Minimum similarity score for RAG results to be injected
     RAG_SIMILARITY_THRESHOLD = float(os.getenv("RAG_SIMILARITY_THRESHOLD", "0.25"))
+    RAG_TOP_K = max(1, min(int(os.getenv("RAG_TOP_K", "6") or "6"), 25))
+    RAG_MAX_RESULTS = max(1, min(int(os.getenv("RAG_MAX_RESULTS", "5") or "5"), 15))
+    RAG_CHUNK_MAX_CHARS = max(200, min(int(os.getenv("RAG_CHUNK_MAX_CHARS", "1200") or "1200"), 8000))
+    RAG_CONTEXT_MAX_CHARS = max(500, min(int(os.getenv("RAG_CONTEXT_MAX_CHARS", "6000") or "6000"), 32000))
     MEMORY_CONTEXT_LIMIT = 5
     PINNED_MEMORY_LIMIT = MEMORY_CONTEXT_LIMIT
 
@@ -364,12 +368,16 @@ class ChatProcessor:
             try:
                 rag_manager = getattr(self.personal_docs_manager, 'rag_manager', None)
                 if rag_manager:
-                    results = rag_manager.search(message, k=4, owner=owner)
+                    top_k = max(1, min(int(os.getenv("RAG_TOP_K", str(self.RAG_TOP_K)) or self.RAG_TOP_K), 25))
+                    max_results = max(1, min(int(os.getenv("RAG_MAX_RESULTS", str(self.RAG_MAX_RESULTS)) or self.RAG_MAX_RESULTS), 15))
+                    chunk_max = max(200, min(int(os.getenv("RAG_CHUNK_MAX_CHARS", str(self.RAG_CHUNK_MAX_CHARS)) or self.RAG_CHUNK_MAX_CHARS), 8000))
+                    context_max = max(500, min(int(os.getenv("RAG_CONTEXT_MAX_CHARS", str(self.RAG_CONTEXT_MAX_CHARS)) or self.RAG_CONTEXT_MAX_CHARS), 32000))
+
+                    results = rag_manager.search(message, k=top_k, owner=owner)
                     # Filter by similarity threshold
                     relevant = [r for r in results if r.get("similarity", 0) >= self.RAG_SIMILARITY_THRESHOLD]
-                    # Keep top 3 most relevant items to ensure fast CPU prompt evaluation
                     relevant.sort(key=lambda r: r.get("similarity", 0), reverse=True)
-                    relevant = relevant[:3]
+                    relevant = relevant[:max_results]
                     if not relevant:
                         # Nothing in the knowledge base matched. Tell the model so it
                         # does not fill the gap with generic "typical" values.
@@ -388,24 +396,36 @@ class ChatProcessor:
                         })
                     if relevant:
                         logger.info(f"RAG: {len(relevant)} results above threshold {self.RAG_SIMILARITY_THRESHOLD}")
-                        rag_sources = [
-                            {
-                                "filename": r["metadata"].get("filename", r["metadata"].get("source", "unknown")),
+                        rag_sources = []
+                        for r in relevant:
+                            meta = r.get("metadata") or {}
+                            src_entry = {
+                                "filename": meta.get("filename", meta.get("source", "unknown")),
                                 "snippet": r["document"][:200],
-                                "similarity": round(r.get("similarity", 0), 3)
+                                "similarity": round(r.get("similarity", 0), 3),
                             }
-                            for r in relevant
-                        ]
+                            if meta.get("page_number") is not None:
+                                src_entry["page_number"] = meta.get("page_number")
+                            if meta.get("vault"):
+                                src_entry["vault"] = meta.get("vault")
+                            rag_sources.append(src_entry)
+
                         from core.org_profile import get_org_profile
                         _org = get_org_profile()
                         doc_texts = []
                         for s, r in zip(rag_sources, relevant):
                             doc_text = r["document"].strip()
-                            if len(doc_text) > 800:
-                                doc_text = doc_text[:800] + "\n..."
-                            _doc_org = (r.get("metadata") or {}).get("organization") or _org.slug
+                            if len(doc_text) > chunk_max:
+                                doc_text = doc_text[:chunk_max] + "\n..."
+                            _meta = r.get("metadata") or {}
+                            _doc_org = _meta.get("organization") or _org.slug
                             s["organization"] = _doc_org
-                            doc_texts.append(f"[organization: {_doc_org} | file: {s['filename']}]\n{doc_text}")
+                            header_parts = [f"organization: {_doc_org}", f"file: {s['filename']}"]
+                            if _meta.get("page_number") is not None:
+                                header_parts.append(f"page: {_meta['page_number']}")
+                            if _meta.get("vault"):
+                                header_parts.append(f"vault: {_meta['vault']}")
+                            doc_texts.append(f"[{' | '.join(header_parts)}]\n{doc_text}")
 
                         companies = sorted({source["organization"] for source in rag_sources})
                         label = ", ".join(companies)
@@ -417,7 +437,8 @@ class ChatProcessor:
                                 f"You are ODIN, the document assistant for {label}"
                                 + ". Retrieved knowledge-base excerpts follow; each is tagged with the "
                                 "organization it belongs to. Answer organization-specific questions only "
-                                "from excerpts of the organization the user is asking about. If the "
+                                "from excerpts of the organization the user is asking about. Cite the source "
+                                "filename (and page number when provided). If the "
                                 "excerpts do not cover exactly what was asked (for example a different "
                                 "equipment tag, unit or document), say clearly that the knowledge base "
                                 "has no record of it, then list the closest matching records as "
@@ -426,8 +447,8 @@ class ChatProcessor:
                             ),
                         })
                         rag_content = "Relevant documents:\n\n" + "\n\n---\n\n".join(doc_texts)
-                        if len(rag_content) > 3500:
-                            rag_content = rag_content[:3500] + "\n[Truncated]"
+                        if len(rag_content) > context_max:
+                            rag_content = rag_content[:context_max] + "\n[Truncated]"
                         preface.append(untrusted_context_message(
                             "retrieved documents",
                             rag_content,

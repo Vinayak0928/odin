@@ -1024,7 +1024,7 @@
 
     <!-- Hidden elements for form logic -->
     <input type="checkbox" id="research-toggle" style="display:none;">
-    <input type="checkbox" id="rag-toggle" style="display:none;">
+    <input type="checkbox" id="rag-toggle" checked style="display:none;">
     <input type="checkbox" id="incognito-toggle" style="display:none;">
     <input type="file" id="file-input" class="hidden" multiple />
 
@@ -1591,6 +1591,10 @@
           <button class="settings-nav-item admin-only" data-settings-tab="tools">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
             <span>Agent Tools</span>
+          </button>
+          <button class="settings-nav-item admin-only" data-settings-tab="knowledge-base">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+            <span>Knowledge Base</span>
           </button>
           <button class="settings-nav-item admin-only" data-settings-tab="users">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
@@ -2270,12 +2274,80 @@
             <div class="admin-add-form">
               <input id="adm-newUsername" type="text" placeholder="Username">
               <input id="adm-newPassword" type="password" placeholder="Password">
+              <select id="adm-newDepartment" class="settings-select" title="Department"></select>
+              <select id="adm-newClearance" class="settings-select" title="Document clearance"></select>
               <div class="admin-switch-inline" title="Grant full admin access"><label class="admin-switch"><input type="checkbox" id="adm-newIsAdmin"><span class="admin-slider"></span></label> Admin</div>
             </div>
-            <div class="settings-row" style="margin-top:6px;">
+            <div class="settings-row" style="margin-top:6px;gap:12px;flex-wrap:wrap;">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                <input type="checkbox" id="adm-newMustChangePw" checked>
+                <span>Require password change on first login</span>
+              </label>
               <button class="admin-btn-add" id="adm-addBtn">Add User</button>
               <span id="adm-addMsg" style="font-size:11px"></span>
             </div>
+          </div>
+          <div class="admin-card">
+            <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>Employee Invite Links</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:8px">Generate single-use or time-limited onboarding links with pre-assigned department and document clearance (keeps open signup disabled).</div>
+            <div class="admin-add-form" style="flex-wrap:wrap;">
+              <select id="adm-invDept" class="settings-select" title="Department"></select>
+              <select id="adm-invClearance" class="settings-select" title="Clearance"></select>
+              <input id="adm-invHours" type="number" min="1" max="720" value="72" title="Expires (hours)" style="width:84px;" placeholder="Hours">
+              <input id="adm-invMaxUses" type="number" min="1" max="100" value="1" title="Max uses" style="width:72px;" placeholder="Uses">
+              <input id="adm-invNote" type="text" placeholder="Note (e.g. Onboarding batch)" style="flex:1;min-width:140px;">
+              <button class="admin-btn-add" id="adm-invCreateBtn">Generate Link</button>
+            </div>
+            <div id="adm-invResult" class="hidden" style="margin-top:8px;padding:8px;border:1px solid var(--border);border-radius:6px;display:none;align-items:center;gap:8px;">
+              <input id="adm-invLinkOut" type="text" readonly style="flex:1;font-size:12px;background:var(--bg);color:var(--fg);border:1px solid var(--border);border-radius:4px;padding:5px 8px;">
+              <button type="button" class="admin-btn-sm" id="adm-invCopyBtn">Copy</button>
+            </div>
+            <div id="adm-invList" style="margin-top:8px;"><div class="admin-empty">Loading...</div></div>
+          </div>
+        </div>
+
+        <!-- ═══ ADMIN: KNOWLEDGE BASE TAB ═══ -->
+        <div data-settings-panel="knowledge-base" class="hidden">
+          <div class="admin-card">
+            <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:5px;opacity:0.6"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>Company Knowledge Base (Shared for Employees)</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:8px">Documents uploaded here are indexed into the shared organization knowledge base and filtered by each employee's department vault and clearance level.</div>
+            <div class="settings-col" style="gap:8px;">
+              <div class="settings-row" style="gap:8px;flex-wrap:wrap;">
+                <label class="settings-label" style="width:90px;">Company</label>
+                <input id="adm-kbOrg" type="text" class="settings-select" placeholder="e.g. acme_power (uses active org)" style="flex:1;min-width:140px;">
+                <label class="settings-label" style="width:60px;">Vault</label>
+                <select id="adm-kbVault" class="settings-select" style="flex:1;min-width:140px;"></select>
+                <label class="settings-label" style="width:74px;">Clearance</label>
+                <select id="adm-kbClearance" class="settings-select" style="flex:1;min-width:140px;"></select>
+              </div>
+              <div id="adm-kbDropZone" style="border:1.5px dashed var(--border);border-radius:8px;padding:18px;text-align:center;cursor:pointer;font-size:12px;opacity:0.85;">
+                Drop company documents here or click to upload (.pdf, .docx, .xlsx, .pptx, .csv, .json, .md, .txt)
+              </div>
+              <input id="adm-kbFileInput" type="file" multiple accept=".pdf,.docx,.pptx,.xlsx,.xls,.csv,.json,.txt,.md,.yaml,.yml,.html,.py,.js,.epub" style="display:none;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="admin-btn-add" id="adm-kbReindexBtn">Reindex All</button>
+                <button type="button" class="admin-btn-sm" id="adm-kbRebuildBtn" title="Wipe vector index and rebuild from knowledge_base files">Rebuild Index</button>
+                <span id="adm-kbStatus" style="font-size:12px;flex:1;"></span>
+              </div>
+            </div>
+          </div>
+          <div class="admin-card">
+            <h2>Indexed Company Documents</h2>
+            <div id="adm-kbFileList"><div class="admin-empty">Loading...</div></div>
+          </div>
+          <div class="admin-card">
+            <h2>Server Directories &amp; Admin RAG Files</h2>
+            <div class="admin-toggle-sub" style="margin-bottom:8px">Optional local directories under <code>data/personal_docs/</code>.</div>
+            <div class="settings-row" style="gap:8px;margin-bottom:8px;">
+              <input id="adm-ragDirInput" type="text" class="settings-select" placeholder="Subdirectory inside personal_docs" style="flex:1;">
+              <button type="button" class="admin-btn-add" id="adm-ragAddDirBtn">Add Directory</button>
+              <button type="button" class="admin-btn-sm" id="adm-ragReloadBtn">Reload Index</button>
+            </div>
+            <div id="adm-ragDropZone" style="border:1px dashed var(--border);border-radius:6px;padding:10px;text-align:center;cursor:pointer;font-size:11px;margin-bottom:8px;">Drop personal RAG files here or click to upload</div>
+            <input id="adm-ragFileInput" type="file" multiple style="display:none;">
+            <div id="adm-ragStatus" style="font-size:11px;margin-bottom:6px;"></div>
+            <div id="adm-ragDirList" style="margin-bottom:8px;"></div>
+            <div id="adm-ragFileList"></div>
           </div>
         </div>
 

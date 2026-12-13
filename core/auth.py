@@ -4,6 +4,7 @@ Config stored in data/auth.json. Uses bcrypt directly.
 """
 
 import enum
+import hashlib
 import json
 import os
 import secrets
@@ -350,6 +351,7 @@ class AuthManager:
             "session_days": TOKEN_TTL // 86400,
             "department_roles": list(DEPARTMENT_ROLES),
             "clearance_levels": list(CLEARANCE_LEVELS.keys()),
+            "available_vaults": self.all_known_vaults(),
         }
 
     # ------------------------------------------------------------------
@@ -370,6 +372,7 @@ class AuthManager:
         is_admin: bool = False,
         department: Optional[str] = None,
         clearance: Optional[str] = None,
+        must_change_password: bool = False,
     ) -> bool:
         """Create a new user account with optional industrial department and clearance."""
         username = username.strip().lower()
@@ -398,6 +401,7 @@ class AuthManager:
                 "is_admin": is_admin,
                 "department": dept,
                 "clearance": clr,
+                "must_change_password": bool(must_change_password),
                 "privileges": dict(ADMIN_PRIVILEGES if is_admin else DEFAULT_PRIVILEGES),
             }
             self._save()
@@ -499,6 +503,7 @@ class AuthManager:
                 "privileges": self.get_privileges(u),
                 "department": self.get_user_department(u),
                 "clearance": self.get_user_clearance(u),
+                "must_change_password": bool(d.get("must_change_password", False)),
             }
             for u, d in self.users.items()
         ]
@@ -601,8 +606,14 @@ class AuthManager:
             return False
         with self._config_lock:
             self._config["users"][username]["password_hash"] = _hash_password(new_password)
+            self._config["users"][username]["must_change_password"] = False
             self._save()
         return True
+
+    def must_change_password(self, username: Optional[str]) -> bool:
+        if not username:
+            return False
+        return bool(self.users.get(username.strip().lower(), {}).get("must_change_password", False))
 
     # ------------------------------------------------------------------
     # TOTP two-factor authentication
@@ -807,6 +818,7 @@ class AuthManager:
             result["privileges"] = self.get_privileges(username)
             result["department"] = self.get_user_department(username)
             result["clearance"] = self.get_user_clearance(username)
+            result["must_change_password"] = self.must_change_password(username)
         return result
 
     def get_user_department(self, username: Optional[str]) -> str:
@@ -897,3 +909,213 @@ class AuthManager:
         except Exception as ex:
             logger.debug("Failed to record doc clearance audit: %s", ex)
         return passed
+
+    @staticmethod
+    def all_known_vaults() -> List[str]:
+        """Return sorted list of all defined departmental vaults."""
+        vaults = set()
+        for cfg in DEPARTMENT_PERMISSIONS.values():
+            vaults.update(cfg.get("allowed_vaults", []))
+        return sorted(vaults)
+
+    def get_user_allowed_vaults(self, username: Optional[str]) -> Optional[set[str]]:
+        """Return allowed document vaults for a user, or None for unrestricted admins."""
+        if not username:
+            return {"general_sops"}
+        if self.is_admin(username):
+            return None
+        dept = self.get_user_department(username)
+        return set(DEPARTMENT_PERMISSIONS.get(dept, {}).get("allowed_vaults", []))
+
+    def check_chunk_access(self, username: Optional[str], metadata: Optional[Dict[str, Any]]) -> bool:
+        """Fast, side-effect-free check whether ``username`` can read a RAG chunk."""
+        if not metadata or not isinstance(metadata, dict):
+            return True
+        if username and self.is_admin(username):
+            return True
+
+        doc_clr = str(metadata.get("clearance") or metadata.get("classification") or "UNCLASSIFIED").strip().upper()
+        if doc_clr and doc_clr != "UNCLASSIFIED":
+            user_clr = self.get_user_clearance(username)
+            user_rank = CLEARANCE_LEVELS.get(user_clr, 1)
+            required_rank = CLEARANCE_LEVELS.get(doc_clr, 4)
+            if user_rank < required_rank:
+                return False
+
+        vault = str(metadata.get("vault") or "").strip().lower()
+        if vault and vault not in ("general", "public", "unrestricted"):
+            allowed_vaults = self.get_user_allowed_vaults(username)
+            if allowed_vaults is not None and vault not in allowed_vaults:
+                return False
+
+        return True
+
+    # ------------------------------------------------------------------
+    # Employee Invite Onboarding
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _hash_invite_token(token: str) -> str:
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    def create_invite(
+        self,
+        created_by: str,
+        department: Optional[str] = None,
+        clearance: Optional[str] = None,
+        expires_hours: int = 72,
+        max_uses: int = 1,
+        note: str = "",
+    ) -> Dict[str, Any]:
+        """Create a hashed employee onboarding invite link token."""
+        dept = (department or "GENERAL_OPERATIONS").strip().upper()
+        if dept not in DEPARTMENT_ROLES:
+            dept = "GENERAL_OPERATIONS"
+        clr = (clearance or "UNCLASSIFIED").strip().upper()
+        if clr not in CLEARANCE_LEVELS:
+            clr = "UNCLASSIFIED"
+        expires_hours = max(1, min(int(expires_hours or 72), 24 * 30))
+        max_uses = max(1, min(int(max_uses or 1), 100))
+
+        raw_token = f"odyinv_{secrets.token_urlsafe(24)}"
+        token_hash = self._hash_invite_token(raw_token)
+        invite_id = secrets.token_hex(8)
+        now = time.time()
+        record = {
+            "id": invite_id,
+            "created_by": (created_by or "admin").strip().lower(),
+            "created_at": now,
+            "expires_at": now + expires_hours * 3600,
+            "max_uses": max_uses,
+            "uses": 0,
+            "revoked": False,
+            "department": dept,
+            "clearance": clr,
+            "note": (note or "").strip()[:120],
+        }
+        with self._config_lock:
+            invites = self._config.setdefault("invites", {})
+            invites[token_hash] = record
+            self._save()
+        return {
+            "id": invite_id,
+            "token": raw_token,
+            "department": dept,
+            "clearance": clr,
+            "expires_at": record["expires_at"],
+            "max_uses": max_uses,
+            "note": record["note"],
+        }
+
+    def list_invites(self) -> List[Dict[str, Any]]:
+        """List non-secret metadata for active and recent employee invites."""
+        now = time.time()
+        invites = self._config.get("invites", {})
+        if not isinstance(invites, dict):
+            return []
+        rows = []
+        for rec in invites.values():
+            if not isinstance(rec, dict):
+                continue
+            expired = now > float(rec.get("expires_at", 0))
+            exhausted = int(rec.get("uses", 0)) >= int(rec.get("max_uses", 1))
+            revoked = bool(rec.get("revoked", False))
+            rows.append({
+                "id": rec.get("id", ""),
+                "created_by": rec.get("created_by", ""),
+                "created_at": rec.get("created_at", 0),
+                "expires_at": rec.get("expires_at", 0),
+                "max_uses": rec.get("max_uses", 1),
+                "uses": rec.get("uses", 0),
+                "revoked": revoked,
+                "expired": expired,
+                "exhausted": exhausted,
+                "active": not (revoked or expired or exhausted),
+                "department": rec.get("department", "GENERAL_OPERATIONS"),
+                "clearance": rec.get("clearance", "UNCLASSIFIED"),
+                "note": rec.get("note", ""),
+            })
+        rows.sort(key=lambda r: r.get("created_at", 0), reverse=True)
+        return rows
+
+    def revoke_invite(self, invite_id: str) -> bool:
+        """Revoke an employee invite by ID."""
+        with self._config_lock:
+            invites = self._config.get("invites", {})
+            if not isinstance(invites, dict):
+                return False
+            for rec in invites.values():
+                if isinstance(rec, dict) and rec.get("id") == invite_id:
+                    rec["revoked"] = True
+                    self._save()
+                    return True
+        return False
+
+    def validate_invite(self, token: str) -> Optional[Dict[str, Any]]:
+        """Return invite metadata if the token is valid and active, else None."""
+        if not token or not isinstance(token, str):
+            return None
+        token_hash = self._hash_invite_token(token.strip())
+        invites = self._config.get("invites", {})
+        if not isinstance(invites, dict):
+            return None
+        rec = invites.get(token_hash)
+        if not isinstance(rec, dict):
+            return None
+        if rec.get("revoked"):
+            return None
+        if time.time() > float(rec.get("expires_at", 0)):
+            return None
+        if int(rec.get("uses", 0)) >= int(rec.get("max_uses", 1)):
+            return None
+        return {
+            "id": rec.get("id", ""),
+            "department": rec.get("department", "GENERAL_OPERATIONS"),
+            "clearance": rec.get("clearance", "UNCLASSIFIED"),
+            "expires_at": rec.get("expires_at", 0),
+            "note": rec.get("note", ""),
+        }
+
+    def consume_invite(self, token: str, username: str, password: str) -> tuple[bool, str]:
+        """Atomically redeem an invite token to create a non-admin employee account."""
+        username_norm = (username or "").strip().lower()
+        if not username_norm:
+            return False, "Username is required"
+        if username_norm in RESERVED_USERNAMES:
+            return False, "Username is reserved"
+        if not token or not isinstance(token, str):
+            return False, "Invalid or expired invite"
+
+        token_hash = self._hash_invite_token(token.strip())
+        with self._config_lock:
+            invites = self._config.get("invites", {})
+            rec = invites.get(token_hash) if isinstance(invites, dict) else None
+            if not isinstance(rec, dict) or rec.get("revoked"):
+                return False, "Invalid or expired invite"
+            if time.time() > float(rec.get("expires_at", 0)):
+                return False, "Invite has expired"
+            if int(rec.get("uses", 0)) >= int(rec.get("max_uses", 1)):
+                return False, "Invite has already been used"
+            if username_norm in self.users:
+                return False, "Username already taken"
+
+            dept = str(rec.get("department") or "GENERAL_OPERATIONS").upper()
+            if dept not in DEPARTMENT_ROLES:
+                dept = "GENERAL_OPERATIONS"
+            clr = str(rec.get("clearance") or "UNCLASSIFIED").upper()
+            if clr not in CLEARANCE_LEVELS:
+                clr = "UNCLASSIFIED"
+
+            self._config.setdefault("users", {})[username_norm] = {
+                "password_hash": _hash_password(password),
+                "created": time.time(),
+                "is_admin": False,
+                "department": dept,
+                "clearance": clr,
+                "must_change_password": False,
+                "privileges": dict(DEFAULT_PRIVILEGES),
+            }
+            rec["uses"] = int(rec.get("uses", 0)) + 1
+            self._save()
+        logger.info("Employee '%s' onboarded via invite (dept=%s, clr=%s)", username_norm, dept, clr)
+        return True, dept

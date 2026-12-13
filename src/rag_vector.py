@@ -33,8 +33,105 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_FILE_EXTENSIONS: Set[str] = {
     '.txt', '.md', '.py', '.json', '.yaml', '.yml',
-    '.csv', '.html', '.css', '.js', '.pdf'
+    '.csv', '.html', '.css', '.js', '.pdf',
+    '.docx', '.pptx', '.xlsx', '.xls', '.epub',
 }
+
+KB_META_FILENAME = ".odin_kb_metadata.json"
+
+
+def load_kb_dir_metadata(directory: str) -> Dict[str, Any]:
+    """Load hidden per-directory vault/clearance metadata if present."""
+    meta_path = os.path.join(directory, KB_META_FILENAME)
+    try:
+        if os.path.isfile(meta_path):
+            with open(meta_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+    except Exception as exc:
+        logger.warning("Failed to read KB metadata %s: %s", meta_path, exc)
+    return {}
+
+
+def write_kb_file_metadata(
+    directory: str,
+    filename: str,
+    *,
+    vault: Optional[str] = None,
+    clearance: Optional[str] = None,
+) -> None:
+    """Persist per-file vault/clearance metadata in a hidden sidecar file."""
+    from core.atomic_io import atomic_write_json
+    meta_path = os.path.join(directory, KB_META_FILENAME)
+    data = load_kb_dir_metadata(directory)
+    files_map = data.setdefault("files", {})
+    if not isinstance(files_map, dict):
+        files_map = {}
+        data["files"] = files_map
+    entry: Dict[str, Any] = {}
+    if vault:
+        entry["vault"] = str(vault).strip().lower()
+    if clearance:
+        entry["clearance"] = str(clearance).strip().upper()
+    if entry:
+        files_map[filename] = entry
+    else:
+        files_map.pop(filename, None)
+    atomic_write_json(meta_path, data, indent=2)
+
+
+def remove_kb_file_metadata(directory: str, filename: str) -> None:
+    """Remove a file entry from the hidden directory metadata sidecar."""
+    from core.atomic_io import atomic_write_json
+    meta_path = os.path.join(directory, KB_META_FILENAME)
+    if not os.path.isfile(meta_path):
+        return
+    data = load_kb_dir_metadata(directory)
+    files_map = data.get("files")
+    if isinstance(files_map, dict) and filename in files_map:
+        files_map.pop(filename, None)
+        atomic_write_json(meta_path, data, indent=2)
+
+
+def resolve_kb_file_security(file_path: str) -> tuple[Optional[str], Optional[str]]:
+    """Return ``(vault, clearance)`` from the directory's hidden metadata file."""
+    directory = os.path.dirname(os.path.abspath(file_path))
+    fname = os.path.basename(file_path)
+    data = load_kb_dir_metadata(directory)
+    files_map = data.get("files") if isinstance(data.get("files"), dict) else {}
+    entry = files_map.get(fname) if isinstance(files_map.get(fname), dict) else {}
+    default_entry = data.get("_default") if isinstance(data.get("_default"), dict) else {}
+    vault = entry.get("vault") or default_entry.get("vault")
+    clearance = entry.get("clearance") or default_entry.get("clearance")
+    return (
+        str(vault).strip().lower() if vault else None,
+        str(clearance).strip().upper() if clearance else None,
+    )
+
+
+def _chunk_allowed_for_user(meta: Dict[str, Any], owner: Optional[str]) -> bool:
+    """Enforce departmental vault & clearance RBAC on retrieved chunks."""
+    if not owner or not isinstance(meta, dict):
+        return True
+    try:
+        from src.owner_identity import auth_disabled
+        if auth_disabled():
+            return True
+        from core.auth import AuthManager
+        from src.constants import AUTH_FILE
+        if not os.path.isfile(AUTH_FILE):
+            return True
+        auth = AuthManager()
+        if not auth.is_configured:
+            return True
+        norm_owner = owner.strip().lower()
+        if norm_owner not in auth.users:
+            return True
+        return auth.check_chunk_access(norm_owner, meta)
+    except Exception as exc:
+        logger.warning("Chunk RBAC check failed: %s", exc)
+        return True
 
 # Tool-internal directories that match DEFAULT_FILE_EXTENSIONS but are never
 # Directory-walk pruning is single-sourced in src.index_walk so the vector and
@@ -642,6 +739,8 @@ class VectorRAG:
                                         continue
                                     if scope and meta.get("organization") not in scope:
                                         continue
+                                    if not _chunk_allowed_for_user(meta, owner):
+                                        continue
                                     exact_matches.append({
                                         "id": doc_id,
                                         "document": res["documents"][i],
@@ -685,6 +784,8 @@ class VectorRAG:
                                 for i, doc_id in enumerate(s_res["ids"]):
                                     doc_text = s_res["documents"][i]
                                     meta = s_res["metadatas"][i] or {}
+                                    if not _chunk_allowed_for_user(meta, owner):
+                                        continue
                                     doc_tokens = set(re.findall(r"[A-Za-z0-9_\-]+", doc_text.lower()))
                                     overlap = len(content_query & doc_tokens)
                                     kw_score = (overlap / len(content_query)) if content_query else 0.0
@@ -802,6 +903,8 @@ class VectorRAG:
                     continue
                 if owner and meta.get("owner") and meta["owner"] != owner:
                     continue
+                if not _chunk_allowed_for_user(meta, owner):
+                    continue
                 rec_key = (meta.get("organization"), meta.get("record_id") or c["document"].strip())
                 if rec_key in seen_records:
                     continue
@@ -855,9 +958,16 @@ class VectorRAG:
                     continue
                 for i, doc in enumerate(all_docs["documents"]):
                     meta = all_docs["metadatas"][i] or {}
-                    if owner and meta.get("owner") != owner:
-                        continue
+                    if owner:
+                        doc_owner = meta.get("owner")
+                        if doc_owner:
+                            if doc_owner != owner:
+                                continue
+                        elif not meta.get("organization"):
+                            continue
                     if scope and (meta or {}).get("organization") not in scope:
+                        continue
+                    if not _chunk_allowed_for_user(meta, owner):
                         continue
                     doc_lower = doc.lower()
                     score = sum(1 for w in query_words if w in doc_lower)
@@ -934,6 +1044,154 @@ class VectorRAG:
     # Directory indexing
     # ------------------------------------------------------------------
 
+    def _build_file_documents(
+        self,
+        fpath: str,
+        *,
+        owner: Optional[str] = None,
+        organization: Optional[str] = None,
+        vault: Optional[str] = None,
+        clearance: Optional[str] = None,
+        original_filename: Optional[str] = None,
+        directory: Optional[str] = None,
+        chunk_size: int = 1000,
+    ) -> List[tuple]:
+        """Extract and chunk (or record-parse) a single file into ``(text, metadata)`` pairs."""
+        fname = original_filename or os.path.basename(fpath)
+        root = directory or os.path.dirname(fpath)
+        ext = Path(fname).suffix.lower()
+
+        from src.markitdown_runtime import MARKITDOWN_EXTS
+        from src import personal_docs
+
+        sidecar_vault, sidecar_clearance = resolve_kb_file_security(fpath)
+        eff_vault = (vault or sidecar_vault or "").strip().lower() or None
+        eff_clearance = (clearance or sidecar_clearance or "").strip().upper() or None
+
+        org_slug = organization if organization is not None else self._organization_for(fpath, root)
+        base_meta: Dict[str, Any] = {
+            "source": fpath,
+            "filename": fname,
+            "directory": root,
+            "type": ext,
+        }
+        if org_slug:
+            base_meta["organization"] = org_slug
+        if owner:
+            base_meta["owner"] = owner
+        if eff_vault:
+            base_meta["vault"] = eff_vault
+        if eff_clearance:
+            base_meta["clearance"] = eff_clearance
+
+        # Structured JSON/CSV: one RAG document per row/record.
+        if ext in (".json", ".csv"):
+            with open(fpath, "r", encoding="utf-8-sig", errors="replace") as f:
+                content = f.read()
+            if not content or not content.strip():
+                return []
+            parser = _parse_structured_json_records if ext == ".json" else _parse_structured_csv_records
+            structured_docs = parser(
+                content=content,
+                filename=fname,
+                source_path=fpath,
+                owner=owner,
+                organization=org_slug or "default",
+                org_label=self._organization_label(org_slug or "default"),
+            )
+            if structured_docs:
+                if eff_vault or eff_clearance:
+                    for _doc_text, doc_meta in structured_docs:
+                        if eff_vault:
+                            doc_meta["vault"] = eff_vault
+                        if eff_clearance:
+                            doc_meta["clearance"] = eff_clearance
+                logger.info("Indexing structured %s: %d records", fname, len(structured_docs))
+                return structured_docs
+            chunks = self._split_into_chunks(content, chunk_size=chunk_size)
+            return [(chunk, {**base_meta, "chunk_id": i}) for i, chunk in enumerate(chunks)]
+
+        # PDF: preserve 1-based page_number metadata when extract_pdf_text isn't mocked.
+        if ext == ".pdf":
+            if personal_docs.extract_pdf_text is personal_docs._DEFAULT_EXTRACT_PDF_TEXT:
+                pages = personal_docs.extract_pdf_pages(fpath)
+                if not pages:
+                    return []
+                docs: List[tuple] = []
+                chunk_idx = 0
+                for page_num, page_text in pages:
+                    for chunk in self._split_into_chunks(page_text, chunk_size=chunk_size):
+                        docs.append((chunk, {**base_meta, "chunk_id": chunk_idx, "page_number": page_num}))
+                        chunk_idx += 1
+                logger.info("Indexing PDF %s: %d chunks across %d page(s)", fname, len(docs), len(pages))
+                return docs
+            content = personal_docs.extract_pdf_text(fpath)
+            if not content or not content.strip():
+                return []
+            chunks = self._split_into_chunks(content, chunk_size=chunk_size)
+            return [(chunk, {**base_meta, "chunk_id": i}) for i, chunk in enumerate(chunks)]
+
+        # Office / EPUB via markitdown
+        if ext in MARKITDOWN_EXTS:
+            content = personal_docs.extract_office_text(fpath)
+            if not content or not content.strip():
+                return []
+            chunks = self._split_into_chunks(content, chunk_size=chunk_size)
+            logger.info("Indexing office doc %s: %d chunks", fname, len(chunks))
+            return [(chunk, {**base_meta, "chunk_id": i}) for i, chunk in enumerate(chunks)]
+
+        # Plain text / code / markdown
+        with open(fpath, "r", encoding="utf-8-sig", errors="replace") as f:
+            content = f.read()
+        if not content or not content.strip():
+            return []
+        chunks = self._split_into_chunks(content, chunk_size=chunk_size)
+        logger.info("Indexing %s: %d chunks", fname, len(chunks))
+        return [(chunk, {**base_meta, "chunk_id": i}) for i, chunk in enumerate(chunks)]
+
+    def index_file(
+        self,
+        file_path: str,
+        *,
+        owner: Optional[str] = None,
+        organization: Optional[str] = None,
+        vault: Optional[str] = None,
+        clearance: Optional[str] = None,
+        original_filename: Optional[str] = None,
+        directory: Optional[str] = None,
+        chunk_size: int = 1000,
+    ) -> Dict[str, Any]:
+        """Extract and index a single file using the unified pipeline."""
+        docs = self._build_file_documents(
+            file_path,
+            owner=owner,
+            organization=organization,
+            vault=vault,
+            clearance=clearance,
+            original_filename=original_filename,
+            directory=directory,
+            chunk_size=chunk_size,
+        )
+        if not docs:
+            return {"success": False, "indexed_count": 0, "failed_count": 1, "message": "No extractable text"}
+
+        indexed = 0
+        failed = 0
+        batch_size = 100
+        for start in range(0, len(docs), batch_size):
+            batch = docs[start:start + batch_size]
+            res = self.add_documents_batch(batch)
+            if res.get("success"):
+                indexed += res.get("added_count", 0)
+                failed += res.get("failed_count", 0)
+            else:
+                failed += len(batch)
+        return {
+            "success": indexed > 0 and failed == 0,
+            "indexed_count": indexed,
+            "failed_count": failed,
+        }
+
     def index_personal_documents(
         self, directory: str, file_extensions: Optional[set] = None, owner: Optional[str] = None
     ) -> Dict[str, Any]:
@@ -964,112 +1222,29 @@ class VectorRAG:
                         continue
 
                     try:
-                        if ext == '.pdf':
-                            from src.personal_docs import extract_pdf_text
-                            content = extract_pdf_text(fpath)
-                        else:
-                            with open(fpath, 'r', encoding='utf-8-sig') as f:
-                                content = f.read()
-
-                        if not content or not content.strip():
+                        docs = self._build_file_documents(
+                            fpath,
+                            owner=owner,
+                            directory=root,
+                        )
+                        if not docs:
                             continue
 
-                        organization = self._organization_for(fpath, directory)
-                        meta = {
-                            'source': fpath,
-                            'filename': fname,
-                            'directory': root,
-                            'type': ext,
-                            'organization': organization,
-                        }
-
-                        if owner:
-                            meta['owner'] = owner
-
-                        # ----------------------------------------------------------
-                        # Structured ingestion (any company): JSON datasets and
-                        # CSV tables become one RAG document per record so
-                        # answers can cite exact rows. Anything that is not
-                        # record-shaped falls through to text chunking.
-                        # ----------------------------------------------------------
-                        structured_docs = []
-                        if ext in (".json", ".csv"):
-                            parser = (
-                                _parse_structured_json_records
-                                if ext == ".json"
-                                else _parse_structured_csv_records
-                            )
-                            structured_docs = parser(
-                                content=content,
-                                filename=fname,
-                                source_path=fpath,
-                                owner=owner,
-                                organization=organization,
-                                org_label=self._organization_label(organization),
-                            )
-
-                        if structured_docs:
-                            logger.info(
-                                "Indexing structured %s: %d records",
-                                fname,
-                                len(structured_docs),
-                            )
-
-                            for document_text, document_meta in structured_docs:
-                                batch.append(
-                                    (document_text, document_meta)
+                        for document_text, document_meta in docs:
+                            batch.append((document_text, document_meta))
+                            if len(batch) >= batch_size:
+                                result = self.add_documents_batch(batch)
+                                if result.get("success"):
+                                    indexed += result.get("added_count", 0)
+                                    failed += result.get("failed_count", 0)
+                                else:
+                                    failed += len(batch)
+                                logger.info(
+                                    "RAG progress: %d chunks added, %d failed",
+                                    indexed,
+                                    failed,
                                 )
-
-                                if len(batch) >= batch_size:
-                                    result = self.add_documents_batch(batch)
-
-                                    if result.get("success"):
-                                        indexed += result.get("added_count", 0)
-                                        failed += result.get("failed_count", 0)
-                                    else:
-                                        failed += len(batch)
-
-                                    logger.info(
-                                        "RAG progress: %d records added, %d failed",
-                                        indexed,
-                                        failed,
-                                    )
-
-                                    batch = []
-
-                        else:
-                            # ------------------------------------------------------
-                            # Existing generic document ingestion
-                            # ------------------------------------------------------
-                            chunks = self._split_into_chunks(content)
-
-                            logger.info(
-                                "Indexing %s: %d chunks",
-                                fname,
-                                len(chunks),
-                            )
-
-                            for i, chunk in enumerate(chunks):
-                                batch.append(
-                                    (chunk, {**meta, "chunk_id": i})
-                                )
-
-                                if len(batch) >= batch_size:
-                                    result = self.add_documents_batch(batch)
-
-                                    if result.get("success"):
-                                        indexed += result.get("added_count", 0)
-                                        failed += result.get("failed_count", 0)
-                                    else:
-                                        failed += len(batch)
-
-                                    logger.info(
-                                        "RAG progress: %d chunks added, %d failed",
-                                        indexed,
-                                        failed,
-                                    )
-
-                                    batch = []
+                                batch = []
 
                     except Exception as e:
                         logger.error(f"index {fpath}: {e}")

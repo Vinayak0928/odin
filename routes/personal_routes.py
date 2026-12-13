@@ -181,12 +181,52 @@ def setup_personal_routes(personal_docs_manager, rag_manager, rag_available):
             raise HTTPException(403, "Directory must be inside personal documents")
         return resolved
     
+    def _require_personal_file_delete_access(
+        request: Request,
+        filepath: str = Query(...),
+    ) -> None:
+        """Allow admins anywhere, or document-privileged users within their own upload dir."""
+        user = require_privilege(request, "can_use_documents")
+        auth_mgr = getattr(request.app.state, "auth_manager", None)
+        from src.owner_identity import auth_disabled
+        if auth_disabled() or (auth_mgr and auth_mgr.is_admin(user)):
+            return
+        try:
+            abs_target = os.path.realpath(filepath)
+            base_abs = os.path.realpath(_personal_upload_dir_for_owner(user, create=False))
+            in_own = abs_target != base_abs and os.path.commonpath([abs_target, base_abs]) == base_abs
+        except ValueError:
+            in_own = False
+        if not in_own:
+            raise HTTPException(403, "Admin only")
+
     @router.get("")
-    def api_personal_list(owner: str = Depends(require_user), _admin: None = Depends(require_admin)):
-        """Enhanced version that includes directories"""
-        files = [{"name": f["name"], "size": f["size"], "path": f.get("path", "")} for f in personal_docs_manager.index]
-        directories = personal_docs_manager.get_indexed_directories() if hasattr(personal_docs_manager, "get_indexed_directories") else []
-        return {"files": files, "directories": directories}
+    def api_personal_list(request: Request, owner: str = Depends(require_user)):
+        """List indexed files; non-admins only see their own uploaded files."""
+        user = require_privilege(request, "can_use_documents")
+        auth_mgr = getattr(request.app.state, "auth_manager", None)
+        from src.owner_identity import auth_disabled
+        is_admin = auth_disabled() or bool(auth_mgr and auth_mgr.is_admin(user))
+        if is_admin:
+            files = [{"name": f["name"], "size": f["size"], "path": f.get("path", "")} for f in personal_docs_manager.index]
+            directories = personal_docs_manager.get_indexed_directories() if hasattr(personal_docs_manager, "get_indexed_directories") else []
+            return {"files": files, "directories": directories}
+
+        own_dir = _personal_upload_dir_for_owner(user, create=False)
+        own_files = []
+        if os.path.isdir(own_dir):
+            for entry in sorted(os.scandir(own_dir), key=lambda e: e.name.lower()):
+                if entry.is_file() and not entry.name.startswith("."):
+                    try:
+                        size = entry.stat().st_size
+                    except OSError:
+                        size = 0
+                    own_files.append({
+                        "name": entry.name,
+                        "size": size,
+                        "path": entry.path,
+                    })
+        return {"files": own_files, "directories": []}
     
     @router.post("/reload")
     async def api_personal_reload(owner: str = Depends(require_user), _admin: None = Depends(require_admin)):
@@ -351,17 +391,41 @@ def setup_personal_routes(personal_docs_manager, rag_manager, rag_available):
                         continue
 
                     def _index_upload():
+                        ext = os.path.splitext(safe_name)[1].lower()
+                        from src.rag_vector import DEFAULT_FILE_EXTENSIONS
+                        if ext not in DEFAULT_FILE_EXTENSIONS:
+                            return 0, 1, None
+
                         with open(file_path, "wb") as f:
                             f.write(content_bytes)
 
-                        ext = os.path.splitext(safe_name)[1].lower()
-                        if ext == ".pdf":
-                            from src.personal_docs import extract_pdf_text
-                            text = extract_pdf_text(file_path)
-                        else:
-                            text = content_bytes.decode("utf-8", errors="replace")
+                        if hasattr(rag, "index_file"):
+                            res = rag.index_file(
+                                file_path,
+                                owner=user or None,
+                                original_filename=safe_name,
+                                directory=upload_dir,
+                                chunk_size=500,
+                            )
+                            indexed = int(res.get("indexed_count", 0))
+                            failed = int(res.get("failed_count", 0))
+                            if indexed == 0:
+                                try:
+                                    os.remove(file_path)
+                                except OSError:
+                                    pass
+                                return 0, max(failed, 1), None
+                            return indexed, failed, safe_name
 
+                        # Fallback for lightweight test fakes that only implement
+                        # _split_into_chunks + add_document.
+                        from src.personal_docs import extract_document_text
+                        text = extract_document_text(file_path, content_bytes=content_bytes)
                         if not text or not text.strip():
+                            try:
+                                os.remove(file_path)
+                            except OSError:
+                                pass
                             return 0, 1, None
 
                         indexed = 0
@@ -408,7 +472,7 @@ def setup_personal_routes(personal_docs_manager, rag_manager, rag_available):
         }
 
     @router.delete("/file")
-    async def delete_file_from_rag(filepath: str = Query(...), owner: str = Depends(require_user), _admin: None = Depends(require_admin)):
+    async def delete_file_from_rag(filepath: str = Query(...), owner: str = Depends(require_user), _admin: None = Depends(_require_personal_file_delete_access)):
         """Delete a specific file from RAG index and optionally from disk."""
         try:
             def _delete_file():

@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Automated setup script for ODIN — Sovereign AI Workbench for MRPL (Windows).
+    Automated setup script for ODIN - Sovereign AI Workbench for MRPL (Windows).
 .DESCRIPTION
     Supports both Native (venv + local ChromaDB/Docker ChromaDB + Ollama) and
     full Docker Compose deployments:
@@ -57,7 +57,7 @@ function Get-EnvValue([string]$Key, [string]$DefaultValue = "") {
 }
 
 Write-Host "==========================================================================" -ForegroundColor Cyan
-Write-Host "  ODIN — Sovereign AI Workbench for MRPL | Automated Setup (Windows)" -ForegroundColor Cyan
+Write-Host "  ODIN - Sovereign AI Workbench for MRPL | Automated Setup (Windows)" -ForegroundColor Cyan
 Write-Host "==========================================================================" -ForegroundColor Cyan
 
 # 1. Ensure .env exists

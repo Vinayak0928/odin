@@ -53,7 +53,7 @@ async function loadUsers() {
           <div style="width:28px;height:28px;border-radius:50%;background:color-mix(in srgb, var(--accent) 20%, var(--panel));display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;flex-shrink:0;color:var(--accent);">${esc(initial)}</div>
           <div>
             <span class="admin-user-name">${esc(u.username)}</span>
-            ${u.is_admin ? '<span class="admin-badge" style="margin-left:6px;">ADMIN</span>' : '<span style="font-size:10px;opacity:0.4;display:block;">Click to manage privileges</span>'}
+            ${u.is_admin ? '<span class="admin-badge" style="margin-left:6px;">ADMIN</span>' : `<span class="admin-badge" style="margin-left:6px;opacity:0.75;">${esc((u.department || 'GENERAL_OPERATIONS').replace(/_/g, ' '))}</span>${u.must_change_password ? '<span class="admin-badge" style="margin-left:4px;opacity:0.6;">TEMP PW</span>' : ''}<span style="font-size:10px;opacity:0.4;display:block;">Clearance: ${esc(u.clearance || 'UNCLASSIFIED')} · Click to manage</span>`}
           </div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
@@ -71,8 +71,23 @@ async function loadUsers() {
         privPanel.className = 'admin-priv-panel hidden';
         privPanel.style.cssText = 'padding:8px 0 4px;border-top:1px solid var(--border);margin-top:8px;';
 
+        let html = '<div style="font-size:10px;text-transform:uppercase;letter-spacing:0.5px;opacity:0.35;font-weight:600;margin-bottom:4px;">Department &amp; Document Clearance</div>';
+        const depts = (_authPolicy.department_roles && _authPolicy.department_roles.length)
+          ? _authPolicy.department_roles
+          : ['GENERAL_OPERATIONS', 'PROCESS_ENGINEERING', 'MECHANICAL_INTEGRITY_NDT', 'OPERATIONS_TAR', 'HSE_SAFETY', 'EXECUTIVE_MANAGEMENT'];
+        const clrs = (_authPolicy.clearance_levels && _authPolicy.clearance_levels.length)
+          ? _authPolicy.clearance_levels
+          : ['UNCLASSIFIED', 'CONFIDENTIAL_INTERNAL', 'RESTRICTED_ENGINEERING', 'SECRET_EXECUTIVE'];
+        html += `<div style="display:flex;gap:8px;flex-wrap:wrap;padding:4px 0 8px;">
+          <select class="settings-select adm-user-dept" data-user="${esc(u.username)}" style="flex:1;min-width:150px;font-size:12px;">
+            ${depts.map(d => `<option value="${esc(d)}" ${(u.department || 'GENERAL_OPERATIONS') === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}
+          </select>
+          <select class="settings-select adm-user-clr" data-user="${esc(u.username)}" style="flex:1;min-width:150px;font-size:12px;">
+            ${clrs.map(c => `<option value="${esc(c)}" ${(u.clearance || 'UNCLASSIFIED') === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+          </select>
+        </div>`;
         // Boolean toggles
-        let html = '<div style="font-size:10px;text-transform:uppercase;letter-spacing:0.5px;opacity:0.35;font-weight:600;margin-bottom:4px;">Features</div>';
+        html += '<div style="font-size:10px;text-transform:uppercase;letter-spacing:0.5px;opacity:0.35;font-weight:600;margin-bottom:4px;">Features</div>';
         for (const [key, label] of Object.entries(PRIV_LABELS)) {
           const checked = u.privileges && u.privileges[key] ? 'checked' : '';
           html += `<div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0;">
@@ -151,6 +166,24 @@ async function loadUsers() {
           if (input.type === 'checkbox') input.addEventListener('change', handler);
           else input.addEventListener('change', handler);
         });
+
+        const deptSel = privPanel.querySelector('.adm-user-dept');
+        const clrSel = privPanel.querySelector('.adm-user-clr');
+        const saveDept = async () => {
+          try {
+            const res = await fetch(`/api/auth/users/${encodeURIComponent(u.username)}/department`, {
+              method: 'PUT',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ department: deptSel.value, clearance: clrSel.value }),
+            });
+            if (!res.ok) throw new Error('Update failed');
+          } catch (_) {
+            uiModule.showError('Failed to update department/clearance');
+          }
+        };
+        if (deptSel) deptSel.addEventListener('change', saveDept);
+        if (clrSel) clrSel.addEventListener('change', saveDept);
       }
 
       // Rename button
@@ -368,6 +401,11 @@ function initShareDefaultsToggle() {
   });
 }
 
+function _populateSelect(selectEl, items, defaultVal) {
+  if (!selectEl || !Array.isArray(items)) return;
+  selectEl.innerHTML = items.map(v => `<option value="${esc(v)}" ${v === defaultVal ? 'selected' : ''}>${esc(v)}</option>`).join('');
+}
+
 function initAddUser() {
   fetch('/api/auth/policy', { credentials: 'same-origin' })
     .then(r => r.ok ? r.json() : null)
@@ -376,6 +414,10 @@ function initAddUser() {
       _authPolicy = policy;
       const admPw = el('adm-newPassword');
       if (admPw) admPw.placeholder = `Password (min ${policy.password_min_length})`;
+      _populateSelect(el('adm-newDepartment'), policy.department_roles || [], 'GENERAL_OPERATIONS');
+      _populateSelect(el('adm-newClearance'), policy.clearance_levels || [], 'UNCLASSIFIED');
+      _populateSelect(el('adm-invDept'), policy.department_roles || [], 'GENERAL_OPERATIONS');
+      _populateSelect(el('adm-invClearance'), policy.clearance_levels || [], 'UNCLASSIFIED');
     })
     .catch(() => {});
   el('adm-addBtn').addEventListener('click', async () => {
@@ -384,18 +426,122 @@ function initAddUser() {
     const username = el('adm-newUsername').value.trim();
     const password = el('adm-newPassword').value;
     const is_admin = el('adm-newIsAdmin').checked;
+    const department = el('adm-newDepartment')?.value || undefined;
+    const clearance = el('adm-newClearance')?.value || undefined;
+    const must_change_password = !!el('adm-newMustChangePw')?.checked;
     if (!username) { msg.textContent = 'Username required'; msg.className = 'admin-error'; return; }
     if (password.length < _authPolicy.password_min_length) { msg.textContent = `Password must be at least ${_authPolicy.password_min_length} characters`; msg.className = 'admin-error'; return; }
     if (_authPolicy.reserved_usernames.includes(username.toLowerCase())) { msg.textContent = 'This username is reserved'; msg.className = 'admin-error'; return; }
     el('adm-addBtn').disabled = true;
     try {
-      const res = await fetch('/api/auth/users', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password, is_admin }) });
+      const res = await fetch('/api/auth/users', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password, is_admin, department, clearance, must_change_password }),
+      });
       const data = await res.json();
-      if (res.ok) { msg.textContent = 'User created'; msg.className = 'admin-success'; el('adm-newUsername').value = ''; el('adm-newPassword').value = ''; el('adm-newIsAdmin').checked = false; loadUsers(); }
-      else { msg.textContent = data.detail || 'Failed'; msg.className = 'admin-error'; }
+      if (res.ok) {
+        msg.textContent = 'User created';
+        msg.className = 'admin-success';
+        el('adm-newUsername').value = '';
+        el('adm-newPassword').value = '';
+        el('adm-newIsAdmin').checked = false;
+        loadUsers();
+      } else {
+        msg.textContent = data.detail || 'Failed';
+        msg.className = 'admin-error';
+      }
     } catch (e) { msg.textContent = 'Request failed'; msg.className = 'admin-error'; }
     el('adm-addBtn').disabled = false;
   });
+}
+
+async function loadInvites() {
+  const listEl = el('adm-invList');
+  if (!listEl) return;
+  try {
+    const res = await fetch('/api/auth/invites', { credentials: 'same-origin' });
+    if (!res.ok) { listEl.innerHTML = ''; return; }
+    const data = await res.json();
+    const invites = data.invites || [];
+    if (!invites.length) {
+      listEl.innerHTML = '<div class="admin-empty">No invite links generated yet</div>';
+      return;
+    }
+    listEl.innerHTML = invites.map(inv => {
+      const status = inv.revoked ? 'Revoked' : (inv.expired ? 'Expired' : (inv.exhausted ? 'Used' : `Active (${inv.uses}/${inv.max_uses})`));
+      return `<div class="admin-rag-item" style="gap:8px;">
+        <span class="admin-rag-item-name" title="${esc(inv.note || '')}">${esc(inv.department)} · ${esc(inv.clearance)}${inv.note ? ' — ' + esc(inv.note) : ''}</span>
+        <span class="admin-rag-item-meta">${esc(status)}</span>
+        ${inv.active ? `<button class="admin-btn-delete" data-adm-revoke-inv="${esc(inv.id)}">Revoke</button>` : ''}
+      </div>`;
+    }).join('');
+    listEl.querySelectorAll('[data-adm-revoke-inv]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          const r = await fetch(`/api/auth/invites/${encodeURIComponent(btn.dataset.admRevokeInv)}`, { method: 'DELETE', credentials: 'same-origin' });
+          if (r.ok) loadInvites();
+        } catch (_) {}
+      });
+    });
+  } catch (_) {
+    listEl.innerHTML = '<div class="admin-error">Failed to load invites</div>';
+  }
+}
+
+function initInvites() {
+  const btn = el('adm-invCreateBtn');
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/auth/invites', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          department: el('adm-invDept')?.value || 'GENERAL_OPERATIONS',
+          clearance: el('adm-invClearance')?.value || 'UNCLASSIFIED',
+          expires_hours: parseInt(el('adm-invHours')?.value || '72', 10) || 72,
+          max_uses: parseInt(el('adm-invMaxUses')?.value || '1', 10) || 1,
+          note: el('adm-invNote')?.value || '',
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.invite) {
+        const box = el('adm-invResult');
+        const out = el('adm-invLinkOut');
+        if (box && out) {
+          out.value = `${window.location.origin}/login?invite=${encodeURIComponent(data.invite.token)}`;
+          box.classList.remove('hidden');
+          box.style.display = 'flex';
+        }
+        if (el('adm-invNote')) el('adm-invNote').value = '';
+        loadInvites();
+      } else {
+        uiModule.showError(data.detail || 'Failed to create invite');
+      }
+    } catch (e) {
+      uiModule.showError('Invite request failed: ' + e.message);
+    }
+    btn.disabled = false;
+  });
+  const copyBtn = el('adm-invCopyBtn');
+  if (copyBtn) {
+    copyBtn.addEventListener('click', async () => {
+      const out = el('adm-invLinkOut');
+      if (!out || !out.value) return;
+      try {
+        await navigator.clipboard.writeText(out.value);
+        copyBtn.textContent = 'Copied';
+        setTimeout(() => { copyBtn.textContent = 'Copy'; }, 2000);
+      } catch (_) {
+        out.select();
+      }
+    });
+  }
 }
 
 /* ═══════════════════════════════════════════
@@ -2407,10 +2553,12 @@ function initMcpForm() {
 
 /* ── RAG ── */
 async function loadRag() {
+  const dirList = el('adm-ragDirList');
+  const fileList = el('adm-ragFileList');
+  if (!dirList || !fileList) return;
   try {
-    const res = await fetch('/api/personal');
+    const res = await fetch('/api/personal', { credentials: 'same-origin' });
     const data = await res.json();
-    const dirList = el('adm-ragDirList');
     const dirs = data.directories || [];
     if (dirs.length === 0) { dirList.innerHTML = '<div class="admin-empty">No directories indexed</div>'; }
     else {
@@ -2477,12 +2625,14 @@ async function ragUpload(files) {
 function initRag() {
   const dropZone = el('adm-ragDropZone');
   const fileInput = el('adm-ragFileInput');
-  dropZone.addEventListener('click', () => fileInput.click());
-  fileInput.addEventListener('change', () => ragUpload(fileInput.files));
-  dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
-  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
-  dropZone.addEventListener('drop', e => { e.preventDefault(); dropZone.classList.remove('dragover'); ragUpload(e.dataTransfer.files); });
-  el('adm-ragAddDirBtn').addEventListener('click', async () => {
+  if (dropZone && fileInput) {
+    dropZone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => ragUpload(fileInput.files));
+    dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+    dropZone.addEventListener('drop', e => { e.preventDefault(); dropZone.classList.remove('dragover'); ragUpload(e.dataTransfer.files); });
+  }
+  el('adm-ragAddDirBtn')?.addEventListener('click', async () => {
     const dir = el('adm-ragDirInput').value.trim();
     if (!dir) return;
     const btn = el('adm-ragAddDirBtn');
@@ -2495,7 +2645,7 @@ function initRag() {
     } catch (e) { ragMsg('Error: ' + e.message, true); }
     btn.disabled = false; btn.textContent = 'Add Directory';
   });
-  el('adm-ragReloadBtn').addEventListener('click', async () => {
+  el('adm-ragReloadBtn')?.addEventListener('click', async () => {
     const btn = el('adm-ragReloadBtn');
     btn.disabled = true; btn.textContent = 'Reloading...';
     try {
@@ -2505,6 +2655,137 @@ function initRag() {
       loadRag();
     } catch (e) { ragMsg('Reload failed: ' + e.message, true); }
     btn.disabled = false; btn.textContent = 'Reload Index';
+  });
+}
+
+/* ── Company Knowledge Base (Shared for Employees) ── */
+function _kbMsg(text, isError) {
+  const s = el('adm-kbStatus');
+  if (!s) return;
+  s.textContent = text || '';
+  s.style.color = isError ? 'var(--red)' : 'var(--fg)';
+}
+
+async function _pollKbJob(jobId) {
+  for (let i = 0; i < 120; i++) {
+    await new Promise(r => setTimeout(r, 1000));
+    try {
+      const res = await fetch(`/api/company-kb/jobs/${encodeURIComponent(jobId)}`, { credentials: 'same-origin' });
+      if (!res.ok) break;
+      const job = await res.json();
+      _kbMsg(job.message || `Status: ${job.status}`, job.status === 'failed');
+      if (job.status === 'completed' || job.status === 'failed') {
+        loadCompanyKb();
+        return;
+      }
+    } catch (_) {
+      break;
+    }
+  }
+}
+
+async function loadCompanyKb() {
+  const listEl = el('adm-kbFileList');
+  if (!listEl) return;
+  try {
+    const [statusRes, filesRes] = await Promise.all([
+      fetch('/api/company-kb/status', { credentials: 'same-origin' }),
+      fetch('/api/company-kb/files', { credentials: 'same-origin' }),
+    ]);
+    if (statusRes.ok) {
+      const st = await statusRes.json();
+      const orgInp = el('adm-kbOrg');
+      if (orgInp && !orgInp.value) {
+        orgInp.value = st.active_organization || st.default_organization || 'default';
+      }
+      const vaultSel = el('adm-kbVault');
+      if (vaultSel && !vaultSel.options.length && Array.isArray(st.vaults)) {
+        _populateSelect(vaultSel, st.vaults, 'general');
+      }
+      const clrSel = el('adm-kbClearance');
+      if (clrSel && !clrSel.options.length && Array.isArray(st.clearance_levels)) {
+        _populateSelect(clrSel, st.clearance_levels, 'UNCLASSIFIED');
+      }
+    }
+    if (!filesRes.ok) { listEl.innerHTML = '<div class="admin-error">Failed to load files</div>'; return; }
+    const data = await filesRes.json();
+    const files = data.files || [];
+    if (!files.length) {
+      listEl.innerHTML = '<div class="admin-empty">No shared company files uploaded yet</div>';
+      return;
+    }
+    listEl.innerHTML = files.map(f => {
+      const size = f.size ? (f.size > 1024 ? (f.size / 1024).toFixed(1) + ' KB' : f.size + ' B') : '';
+      return `<div class="admin-rag-item" style="gap:6px;">
+        <span class="admin-rag-item-name" title="${esc(f.relative_path || f.name)}">#${esc(f.organization)} · ${esc(f.name)}</span>
+        <span class="admin-rag-item-meta">${esc(f.vault || 'general')} · ${esc(f.clearance || 'UNCLASSIFIED')} · ${esc(size)}</span>
+        <button class="admin-btn-delete" data-adm-kb-del="${esc(f.path || f.relative_path)}">Delete</button>
+      </div>`;
+    }).join('');
+    listEl.querySelectorAll('[data-adm-kb-del]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        if (!await uiModule.styledConfirm('Delete this company file from disk and RAG?', { confirmText: 'Delete', danger: true })) return;
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/company-kb/file?filepath=' + encodeURIComponent(btn.dataset.admKbDel), { method: 'DELETE', credentials: 'same-origin' });
+          const out = await res.json().catch(() => ({}));
+          if (res.ok) { _kbMsg(`Deleted (${out.removed_chunks || 0} chunks removed)`); loadCompanyKb(); }
+          else _kbMsg(out.detail || 'Delete failed', true);
+        } catch (e) { _kbMsg('Delete failed: ' + e.message, true); }
+      });
+    });
+  } catch (e) {
+    listEl.innerHTML = '<div class="admin-error">Failed to load Company Knowledge Base</div>';
+  }
+}
+
+async function _uploadCompanyKb(files) {
+  if (!files || !files.length) return;
+  _kbMsg(`Uploading ${files.length} company file(s)...`);
+  const fd = new FormData();
+  for (const f of files) fd.append('files', f);
+  fd.append('organization', el('adm-kbOrg')?.value.trim() || '');
+  fd.append('vault', el('adm-kbVault')?.value || 'general');
+  fd.append('clearance', el('adm-kbClearance')?.value || 'UNCLASSIFIED');
+  fd.append('background', 'true');
+  try {
+    const res = await fetch('/api/company-kb/upload', { method: 'POST', credentials: 'same-origin', body: fd });
+    const data = await res.json();
+    if (!res.ok) { _kbMsg(data.detail || 'Upload failed', true); return; }
+    _kbMsg(`Indexing queued for ${data.uploaded.length} file(s)...`);
+    if (data.job_id) _pollKbJob(data.job_id);
+  } catch (e) {
+    _kbMsg('Upload error: ' + e.message, true);
+  }
+}
+
+function initCompanyKb() {
+  const dropZone = el('adm-kbDropZone');
+  const fileInput = el('adm-kbFileInput');
+  if (dropZone && fileInput) {
+    dropZone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => _uploadCompanyKb(fileInput.files));
+    dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+    dropZone.addEventListener('drop', e => { e.preventDefault(); dropZone.classList.remove('dragover'); _uploadCompanyKb(e.dataTransfer.files); });
+  }
+  const triggerReindex = async (rebuild) => {
+    _kbMsg(rebuild ? 'Rebuilding full index...' : 'Reindexing knowledge base...');
+    const fd = new FormData();
+    const org = el('adm-kbOrg')?.value.trim();
+    if (org && !rebuild) fd.append('organization', org);
+    fd.append('rebuild', rebuild ? 'true' : 'false');
+    try {
+      const res = await fetch('/api/company-kb/reindex', { method: 'POST', credentials: 'same-origin', body: fd });
+      const data = await res.json();
+      if (res.ok && data.job_id) _pollKbJob(data.job_id);
+      else _kbMsg(data.detail || 'Reindex failed', true);
+    } catch (e) { _kbMsg('Reindex error: ' + e.message, true); }
+  };
+  el('adm-kbReindexBtn')?.addEventListener('click', () => triggerReindex(false));
+  el('adm-kbRebuildBtn')?.addEventListener('click', async () => {
+    if (!await uiModule.styledConfirm('Wipe and rebuild the entire vector document index?', { confirmText: 'Rebuild', danger: true })) return;
+    triggerReindex(true);
   });
 }
 
@@ -3150,8 +3431,8 @@ function initLogsView() {
 function initAll() {
   modalEl = el('settings-modal');
   const inits = [
-    initSignupToggle, initShareDefaultsToggle, initAddUser, initEndpointForm, initMcpForm,
-    initCalDAV, initBackup, initDangerZone, initTokenForm, initLogsView,
+    initSignupToggle, initShareDefaultsToggle, initAddUser, initInvites, initEndpointForm, initMcpForm,
+    initRag, initCompanyKb, initCalDAV, initBackup, initDangerZone, initTokenForm, initLogsView,
     () => settingsModule.initIntegrations()
   ];
   for (const fn of inits) {
@@ -3163,6 +3444,9 @@ function initAll() {
 
 function refreshAll() {
   loadUsers();
+  loadInvites();
+  loadCompanyKb();
+  loadRag();
   loadEndpoints();
   loadBuiltinTools();
   loadMcpServers();

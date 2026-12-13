@@ -193,6 +193,7 @@ _TIMEOUT_EXEMPT_PREFIXES = (
     "/api/model-endpoints", # /probe sub-route also iterates models
     "/api/cookbook/setup",  # remote pacman/apt installs
     "/api/upload",          # large files
+    "/api/company-kb",      # company knowledge base uploads
     "/api/image",           # diffusion proxies (inpaint/harmonize/upscale/etc.) — own 120s httpx timeout
     "/api/memory/audit",    # retains own 120s LLM inactivity timeout
 )
@@ -271,6 +272,8 @@ if AUTH_ENABLED:
     AUTH_EXEMPT_EXACT = {
         "/api/auth/setup",
         "/api/auth/signup",
+        "/api/auth/accept-invite",
+        "/api/auth/policy",
         "/api/auth/login",
         "/api/auth/logout",
         "/api/auth/status",
@@ -293,6 +296,7 @@ if AUTH_ENABLED:
     import re as _re
     AUTH_EXEMPT_PATTERNS = [
         _re.compile(r"^/api/tasks/[^/]+/webhook/[^/]+/?$"),
+        _re.compile(r"^/api/auth/invite/[^/]+$"),
     ]
 
     def _is_auth_exempt(path: str) -> bool:
@@ -866,7 +870,10 @@ app.include_router(setup_audit_routes(auth_manager))
 
 from routes.industrial_routes import setup_industrial_routes
 app.include_router(setup_industrial_routes())
-logger.info("ODIN industrial calculations and Merkle audit routes initialized")
+
+from routes.company_kb_routes import setup_company_kb_routes
+app.include_router(setup_company_kb_routes())
+logger.info("ODIN industrial calculations, Company KB, and Merkle audit routes initialized")
 
 # ========= ROUTES (kept in app.py) =========
 

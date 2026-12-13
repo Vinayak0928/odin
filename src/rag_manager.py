@@ -77,3 +77,15 @@ class RAGManager:
     def add_documents_batch(self, docs: List[tuple]) -> Dict[str, Any]:
         """Add documents in batch - delegates to VectorRAG."""
         return self.vector_rag.add_documents_batch(docs)
+
+    def index_file(self, file_path: str, **kwargs) -> Dict[str, Any]:
+        """Index a single file using the unified pipeline."""
+        return self.vector_rag.index_file(file_path, **kwargs)
+
+    def delete_by_source(self, source: str) -> int:
+        """Delete all chunks for a source path."""
+        return self.vector_rag.delete_by_source(source)
+
+    def remove_directory(self, directory: str) -> Dict[str, Any]:
+        """Remove all chunks under a directory."""
+        return self.vector_rag.remove_directory(directory)
