@@ -24,7 +24,9 @@ Refinery operations in Public Sector Undertakings (PSUs) like **MRPL** require s
   - **ISA-5.1 P&ID Drawing Discrepancy Inspector:** Automated instrument loop extraction (`FT/FIC/FCV/PT/PIC/PCV/PSV/TT/LIC`) and HAZOP safety gap detection.
 - **Cryptographic Merkle DAG Audit Trail:** Every industrial calculation, prompt, inspection, and auth/RBAC action is SHA-256 hash-chained into an append-only JSONL ledger (`data/audit_trail.jsonl`) with tamper verification and compliance export.
 - **Departmental Role-Based Access Control (RBAC):** Scopes tool permissions across `OPERATIONS_TAR`, `PROCESS_ENGINEERING`, `RELIABILITY_INSPECTION`, `HSE_SAFETY`, and `EXECUTIVE_MANAGEMENT`.
-- **Air-Gap Enforcement:** `MRPL_AIRGAP_ENFORCED=true` and `ALLOW_EXTERNAL_LLM_APIS=false` disable external cloud APIs and live web search by default.
+- **Air-Gap Enforcement:** `ODIN_AIRGAP_ENFORCED=true` and `ALLOW_EXTERNAL_LLM_APIS=false` disable external cloud APIs and live web search by default.
+- **Multi-Organization Knowledge Base:** Not limited to MRPL. Each folder in `data/knowledge_base/` is one company; answers are drawn only from the company the question is about (see [Section 9](#9-adding--indexing-datasets)).
+- **Grounded Answers:** When the knowledge base has no matching record, ODIN says so instead of inventing facility-specific figures.
 
 ---
 
@@ -198,30 +200,44 @@ chmod +x setup.sh
 
 ---
 
-### Option B: Running With Docker & Docker Compose
+### Option B: Running With Docker & Docker Compose (recommended)
 
-Docker Compose runs the ODIN backend (`odysseus`), persistent ChromaDB (`chromadb`), SearXNG (`searxng`), and ntfy (`ntfy`) on an internal bridge network.
+Docker Compose runs the ODIN backend (`odysseus`), persistent ChromaDB (`chromadb`), SearXNG (`searxng`), and ntfy (`ntfy`) on an internal bridge network. The LLM runs in **Ollama on the host machine**.
 
-1. **Create `.env`:**
+**Before you start, on the new computer:**
+- Install and **start** Docker Desktop (Windows/macOS) or Docker Engine + Compose v2 (Linux). Check with `docker compose version`.
+- Install [Ollama](https://ollama.com/download).
+- Have internet access for the **first** run only: it downloads the Docker images, Python packages, the ~90 MB embedding model and the LLM. After that ODIN runs fully offline.
+- Free disk space: ~8 GB for images + index, plus the LLM (~6 GB for `qwen3.5:9b`).
+
+1. **Clone and create `.env`:**
    ```bash
-   cp .env.example .env
+   git clone https://github.com/kartik5858/odin.git
+   cd odin
+   cp .env.example .env        # Linux/macOS
+   copy .env.example .env      # Windows (PowerShell / CMD)
    ```
-   *(Optional)* Set `ODYSSEUS_ADMIN_USER` and `ODYSSEUS_ADMIN_PASSWORD` in `.env` before the first boot.
+   Open `.env` and set the organization this deployment serves (defaults are MRPL):
+   ```ini
+   ORG_NAME=MRPL
+   ORG_FULL_NAME=Mangalore Refinery and Petrochemicals Limited
+   ORG_INDUSTRY=Oil & Gas Refining
+   ```
 
-2. **Choose your Ollama setup:**
-   - **Recommended — Ollama running natively on the host:**
-     Start Ollama on your host machine (`ollama serve`). The ODIN container reaches it automatically via `http://host.docker.internal:11434/v1` (the default `DOCKER_OLLAMA_BASE_URL` in `docker-compose.yml`). This preserves direct GPU acceleration on macOS (Apple Silicon Metal), Windows, and Linux without nested GPU passthrough.
-   - **Optional — Containerized Ollama (`docker/ollama.yml`):**
-     If you want Ollama itself inside Docker:
+2. **Start Ollama on the host and pull the model** (must happen before chatting):
+   ```bash
+   ollama pull qwen3.5:9b      # or qwen2.5:3b on low-RAM machines (set OLLAMA_MODEL to match)
+   ollama list                 # confirm the model is there
+   ```
+   The container reaches host Ollama at `http://host.docker.internal:11434/v1` automatically.
+   - **Linux only:** Ollama listens on `127.0.0.1` by default, which containers cannot reach. Start it with `OLLAMA_HOST=0.0.0.0 ollama serve` (or set it in the Ollama systemd service).
+   - **Optional — Ollama inside Docker instead:**
      ```bash
      DOCKER_OLLAMA_BASE_URL=http://ollama:11434/v1 docker compose -f docker-compose.yml -f docker/ollama.yml up -d --build
-     ```
-     Pull a model into the Ollama container:
-     ```bash
      docker compose -f docker-compose.yml -f docker/ollama.yml exec ollama ollama pull qwen3.5:9b
      ```
 
-3. **Start the Docker stack:**
+3. **Build and start the stack** (first build takes several minutes):
    - **Standard / CPU:**
      ```bash
      docker compose up -d --build
@@ -230,24 +246,33 @@ Docker Compose runs the ODIN backend (`odysseus`), persistent ChromaDB (`chromad
      ```bash
      docker compose -f docker-compose.yml -f docker/gpu.nvidia.yml up -d --build
      ```
-     *(Or use standalone `docker compose -f docker-compose.gpu-nvidia.yml up -d --build`.)*
    - **AMD ROCm GPU:**
      ```bash
      docker compose -f docker-compose.yml -f docker/gpu.amd.yml up -d --build
      ```
-     *(Or use standalone `docker compose -f docker-compose.gpu-amd.yml up -d --build`.)*
+   All four containers should show `Started` / `Healthy`. Check with `docker compose ps`.
+   > **macOS:** port 7000 is used by AirPlay Receiver. Set `APP_PORT=7860` in `.env` and open `http://127.0.0.1:7860` instead.
 
-4. **Index the knowledge base (all organizations) into ChromaDB:**
+4. **Index the knowledge base** (all organizations; needs internet the first time to fetch the embedding model):
    ```bash
-   docker compose exec odysseus python scripts/index_documents.py --reindex
+   docker compose exec odysseus python scripts/index_documents.py --rebuild
+   docker compose restart odysseus
    ```
-   Re-run this whenever you add or change documents in `data/knowledge_base/`.
+   Expect `Organizations found: {'mrpl': 1}` and `Indexed 3558 document chunks` for the bundled MRPL corpus (takes ~1–2 minutes on CPU).
 
-5. **Verify persistence & logs:**
-   - ChromaDB persists to `${CHROMADB_DATA_DIR:-./data/chroma}` mounted at `/data` inside the `chromadb` container.
-   - ODIN SQLite DB, auth, audit log, and uploads persist to `./data`.
-   - Stopping/recreating containers (`docker compose down && docker compose up -d`) preserves both SQLite and ChromaDB data.
-   - View logs: `docker compose logs -f odysseus chromadb`
+5. **Open the UI and create the admin account:**
+   Go to [http://127.0.0.1:7000](http://127.0.0.1:7000). On a fresh install with no users, ODIN shows a **first-run setup** screen. Create the admin username and password there. (`ODYSSEUS_ADMIN_USER` / `ODYSSEUS_ADMIN_PASSWORD` in `.env` are only used by the native `setup.py` path, not by Docker.)
+
+6. **Check RAG is on, then test:**
+   In the chat box, open the **+** menu and make sure **RAG** is enabled (a RAG chip appears next to the input). Then try:
+   - *"What is the design pressure of column 031-C-139 at MRPL?"* → answered from the corpus
+   - *"What is the design pressure of the DHT stripper at MRPL?"* → ODIN says it is not in the knowledge base
+
+7. **Persistence & logs:**
+   - ChromaDB persists to `./data/chroma`; SQLite DB, auth, audit log and uploads persist to `./data`.
+   - `docker compose down` then `docker compose up -d` keeps all data.
+   - View logs: `docker compose logs -f odysseus`. Each chat logs `RAG for this turn: ON/OFF` and, when a company is named, `RAG search scoped to organization=...`.
+   - After **code** changes run `docker compose up -d --build`; after **document** changes run step 4 again.
 
 ---
 
@@ -330,11 +355,13 @@ data/knowledge_base/
 └── handbook.md           <- files at the root belong to ORG_NAME
 ```
 
+> The bundled MRPL corpus sits at the root of `data/knowledge_base/`, so it is tagged with `ORG_NAME` (`mrpl` with the default `.env`). Company folders you add are git-ignored, so private documents never get pushed to GitHub. Copy them to the new computer separately.
+
 - Each indexed chunk is tagged with an `organization` field.
 - If a question names a company ("What is Acme Power's leave policy?"), retrieval is limited to that company's documents, so answers never mix companies.
 - Set `ODIN_ACTIVE_ORGANIZATION=acme_power` to lock a deployment to one company.
 - Structured data works for any company: a JSON file shaped like `{"section": [{...}, ...]}` (or a plain list of objects) and any CSV with a header row are indexed **one record per row**, so exact IDs (`WO-1001`, `EMP-042`, a SKU…) are found reliably. Other files are chunked as text.
-- After adding a company folder, run `python scripts/index_documents.py --reindex` (or the Docker command below).
+- After adding or changing company documents, run `python scripts/index_documents.py --rebuild` (Docker: `docker compose exec odysseus python scripts/index_documents.py --rebuild`, then `docker compose restart odysseus`).
 
 ### Index the Default Knowledge Base
 Make sure ChromaDB is running first, then run:
@@ -358,8 +385,11 @@ python scripts/index_documents.py --dir /path/to/private_docs --owner admin
 
 Inside Docker:
 ```bash
-docker compose exec odysseus python scripts/index_documents.py --reindex
+docker compose exec odysseus python scripts/index_documents.py --rebuild
+docker compose restart odysseus
 ```
+
+`--reindex` only replaces chunks from the same directory path. Use `--rebuild` (wipes the document index and indexes from scratch) after switching between native and Docker runs, moving the project folder, or upgrading from an index built before multi-company support.
 
 You can also upload PDFs/documents directly in the Web UI (**Library / Personal Docs** panel) for automatic chunking and ChromaDB indexing.
 
@@ -442,6 +472,11 @@ python -m pytest -q
 | **ChromaDB data resets after container recreate** | Ensure your Compose volume mounts to **`/data`** (`./data/chroma:/data`), not the legacy `/chroma/chroma` path used by older Chroma 0.4 images. All ODIN Compose files in this repository are updated to `/data`. |
 | **No models shown in UI** | Ensure Ollama is running (`ollama serve`) and at least one model is pulled (`ollama pull qwen3.5:9b`), then restart ODIN or click refresh in **Endpoints / Models**. |
 | **First RAG query hangs or fails offline** | FastEmbed downloads `sentence-transformers/all-MiniLM-L6-v2` (~50 MB) into `data/fastembed_cache/` on first use. Run `python setup.py --init-rag` once while online before moving to an air-gapped network. |
+| **Answers say "I don't have access to that data" for things that are in the corpus** | RAG is off for the chat (check the **+** menu → RAG) or the index is stale. The log line `RAG for this turn: OFF (ui_toggle=off …)` confirms the toggle. Otherwise run the `--rebuild` command and restart `odysseus`. |
+| **Questions naming a company return nothing** | The index was built before company tags existed. Run `python scripts/index_documents.py --rebuild` (or the Docker equivalent). |
+| **`port is already allocated` / port 7000 in use** | Another app uses the port (on macOS: AirPlay Receiver). Set `APP_PORT=7860` in `.env` and restart. |
+| **`exec /usr/local/bin/entrypoint.sh: no such file or directory`** | The repo was copied without Git and the script got Windows line endings. Clone with Git (`.gitattributes` keeps `.sh` files LF), or convert `docker/entrypoint.sh` to LF and rebuild. |
+| **Slow answers (30–60 s)** | Normal for a 9B model on CPU. Use `qwen2.5:3b`, a GPU profile, and send one warm-up question before demos. |
 | **PowerShell blocks `.ps1` execution** | Run with `-ExecutionPolicy Bypass`: `powershell -ExecutionPolicy Bypass -File .\setup.ps1`. |
 
 ---
