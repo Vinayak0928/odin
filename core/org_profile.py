@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import List, Optional
 
@@ -60,7 +61,8 @@ def airgap_enforced() -> bool:
 
 def slugify(value: str) -> str:
     """'Acme Power Ltd.' -> 'acme_power_ltd'"""
-    value = re.sub(r"[^A-Za-z0-9]+", "_", str(value or "").strip().lower())
+    value = unicodedata.normalize("NFC", str(value or "").strip().lower())
+    value = re.sub(r"[\W_]+", "_", value)
     return value.strip("_") or "default"
 
 
@@ -92,7 +94,9 @@ def get_org_profile() -> OrgProfile:
 
 def knowledge_base_dir() -> str:
     from src.constants import DATA_DIR  # local import: avoid import cycles
-    return env_str("ODIN_KNOWLEDGE_BASE_DIR", default=os.path.join(DATA_DIR, "knowledge_base"))
+    from src.runtime_paths import get_app_root
+    path = env_str("ODIN_KNOWLEDGE_BASE_DIR", default=os.path.join(DATA_DIR, "knowledge_base"))
+    return os.path.abspath(os.path.join(get_app_root(), path))
 
 
 def organization_from_path(file_path: str, index_root: str) -> str:
@@ -109,7 +113,24 @@ def organization_from_path(file_path: str, index_root: str) -> str:
     parts = [p for p in rel.replace("\\", "/").split("/") if p and p != "."]
     if len(parts) >= 2 and not parts[0].startswith(".."):
         return slugify(parts[0])
+    if parts == ["mrpl_refinery_300page_corpus.json"]:
+        return "mrpl"
     return get_org_profile().slug
+
+
+def validate_company_folders(kb_dir: str) -> None:
+    """Reject ambiguous folder tags before any indexing or removal."""
+    if not os.path.isdir(kb_dir):
+        return
+    from src.index_walk import prune_index_dirs
+    names = [entry.name for entry in os.scandir(kb_dir) if entry.is_dir()]
+    prune_index_dirs(names)
+    seen = {}
+    for name in names:
+        tag = slugify(name)
+        if tag in seen:
+            raise ValueError(f"Folders {seen[tag]!r} and {name!r} both map to #{tag}. Rename one.")
+        seen[tag] = name
 
 
 def known_organizations(kb_dir: Optional[str] = None) -> List[str]:
@@ -118,6 +139,8 @@ def known_organizations(kb_dir: Optional[str] = None) -> List[str]:
     kb_dir = kb_dir or knowledge_base_dir()
     try:
         for entry in os.listdir(kb_dir):
+            if entry == "mrpl_refinery_300page_corpus.json":
+                orgs.add("mrpl")
             if not entry.startswith(".") and os.path.isdir(os.path.join(kb_dir, entry)):
                 orgs.add(slugify(entry))
     except OSError:
@@ -125,26 +148,43 @@ def known_organizations(kb_dir: Optional[str] = None) -> List[str]:
     return sorted(orgs)
 
 
-def detect_organization(query: str, kb_dir: Optional[str] = None) -> Optional[str]:
-    """
-    Return the organization slug a question explicitly targets, if any.
+# Reserve standalone hashtags for company filters. Keep equipment codes in the question.
+COMPANY_TAG = re.compile(r"(?<!\S)#([\w-]+)")
 
-    Priority: ODIN_ACTIVE_ORGANIZATION (hard lock) > an org name appearing in
-    the question as a whole word ("acme power", "acme_power", "ACME-POWER").
-    If several orgs are named (a comparison question) nothing is returned so
-    retrieval searches across all of them.
-    """
-    locked = env_str("ODIN_ACTIVE_ORGANIZATION", default="")
+
+def search_scope(query: str, kb_dir: Optional[str] = None, organization: Optional[str] = None):
+    """Return (search text, allowed slugs). None means unrestricted, () means no match."""
+    tags = COMPANY_TAG.findall(query)
+    text = COMPANY_TAG.sub(" ", query).strip()
+    locked = env_str("ODIN_ACTIVE_ORGANIZATION")
+    if any(not tag.strip("_-") for tag in tags):
+        return text, ()
+    requested = {slugify(tag) for tag in tags}
+    if organization:
+        explicit = slugify(organization)
+        if requested and requested != {explicit}:
+            return text, ()
+        requested = {explicit}
     if locked:
-        return slugify(locked)
-    if not query:
-        return None
-    normalized = " " + re.sub(r"[^a-z0-9]+", " ", query.lower()) + " "
-    hits = []
-    for org in known_organizations(kb_dir):
-        if org == "default":
-            continue
+        lock = slugify(locked)
+        if requested and requested != {lock}:
+            return text, ()
+        requested = {lock}
+    if requested:
+        return text, tuple(sorted(requested))
+
+    normalized = " " + slugify(query).replace("_", " ") + " "
+    hits = set()
+    # Prefer the longest matching company at each position (Acme Power vs Acme).
+    for org in sorted(known_organizations(kb_dir), key=len, reverse=True):
         phrase = " " + org.replace("_", " ") + " "
-        if phrase in normalized:
-            hits.append(org)
-    return hits[0] if len(hits) == 1 else None
+        if org != "default" and phrase in normalized:
+            hits.add(org)
+            normalized = normalized.replace(phrase, " ")
+    return text, tuple(sorted(hits)) or None
+
+
+def detect_organization(query: str, kb_dir: Optional[str] = None) -> Optional[str]:
+    """Compatibility helper for callers expecting a single name."""
+    _, scope = search_scope(query, kb_dir)
+    return scope[0] if scope and len(scope) == 1 else None

@@ -48,7 +48,11 @@ class FakeCollection:
             selected = [
                 (row_id, row)
                 for row_id, row in selected
-                if all(row["metadata"].get(k) == v for k, v in where.items())
+                if all(
+                    row["metadata"].get(k) in v["$in"]
+                    if isinstance(v, dict) and "$in" in v else row["metadata"].get(k) == v
+                    for k, v in where.items()
+                )
             ]
         if limit is not None:
             selected = selected[:limit]

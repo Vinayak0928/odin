@@ -2,7 +2,7 @@
 //
 // Per-item visibility for the sidebar and collapsed icon rail. Drives the
 // Settings → Appearance ("Customize UI") checkboxes, persisted in localStorage
-// under `odysseus-ui-visibility` (loaded/saved by app.js).
+// under `odin-ui-visibility` (loaded/saved by app.js).
 //
 // Each key maps to the CSS selector(s) it controls. Tool/section selectors pair
 // the full-sidebar element with its #rail-* launcher so a tab hidden in the
@@ -45,7 +45,11 @@ export const UI_VIS_MAP = {
 };
 
 // Keys hidden by default on first run (no localStorage yet).
-export const UI_VIS_DEFAULT_OFF = new Set(['text-emojis', 'chat-fullwidth']);
+export const UI_VIS_DEFAULT_OFF = new Set([
+  'text-emojis', 'chat-fullwidth',
+  'tool-memory', 'tool-cookbook', 'tool-compare', 'tool-audit',
+  'tool-tasks', 'tool-research', 'tool-theme',
+]);
 
 /**
  * Resolve every UI_VIS_MAP selector to visible (true) or hidden (false) for the

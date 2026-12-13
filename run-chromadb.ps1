@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Starts ChromaDB on localhost:8100 for the Odysseus RAG pipeline.
+    Starts ChromaDB on localhost:8100 for the Odin RAG pipeline.
 .DESCRIPTION
     Checks if Docker is available and running. If Docker is ready, it starts
     ChromaDB using docker-compose.chroma.yml. If Docker is not available,
@@ -19,7 +19,7 @@ if (-not (Test-Path $DataPath)) {
 }
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "  Starting ChromaDB for Odysseus RAG (Port: $Port)       " -ForegroundColor Cyan
+Write-Host "  Starting ChromaDB for Odin RAG (Port: $Port)       " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 # Check if docker is installed and running
@@ -39,6 +39,7 @@ try {
 if ($hasDocker) {
     Write-Host "[INFO] Docker detected and active. Starting ChromaDB container..." -ForegroundColor Green
     docker compose -f docker-compose.chroma.yml up -d
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Write-Host "[SUCCESS] ChromaDB is running in Docker at http://localhost:$Port" -ForegroundColor Green
     Write-Host "To view logs: docker compose -f docker-compose.chroma.yml logs -f" -ForegroundColor Gray
     Write-Host "To stop:      docker compose -f docker-compose.chroma.yml down" -ForegroundColor Gray
@@ -76,16 +77,16 @@ if (-not $validPyExe) {
     }
 }
 
-if ($validPyExe) {
+if ($validPyExe -and -not $chromaExe) {
     Write-Host "[SUCCESS] Launching local ChromaDB server on http://127.0.0.1:$Port..." -ForegroundColor Green
     Write-Host "Press Ctrl+C to stop the ChromaDB server." -ForegroundColor Gray
-    & $validPyExe -m chromadb.cli.cli run --path "$DataPath" --port $Port --host 127.0.0.1
-    exit 0
+    & $validPyExe -c "from chromadb.cli.cli import app; app()" run --path "$DataPath" --port $Port --host 127.0.0.1
+    exit $LASTEXITCODE
 } elseif ($chromaExe -and (Test-Path $chromaExe)) {
     Write-Host "[SUCCESS] Launching local ChromaDB server on http://127.0.0.1:$Port..." -ForegroundColor Green
     Write-Host "Press Ctrl+C to stop the ChromaDB server." -ForegroundColor Gray
     & $chromaExe run --host 127.0.0.1 --path "$DataPath" --port $Port
-    exit 0
+    exit $LASTEXITCODE
 } else {
     Write-Host "[ERROR] Chroma CLI or Python environment not found. Install Docker Desktop or run: .\venv\Scripts\pip install chromadb" -ForegroundColor Red
     exit 1

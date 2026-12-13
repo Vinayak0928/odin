@@ -262,6 +262,7 @@ function buildFixture(document) {
     'integrations',
     'email',
     'reminders',
+    'workspace',
     'appearance',
     'shortcuts',
     'account',
@@ -381,6 +382,7 @@ function moduleSource(relativePath) {
       'integrations',
       'email',
       'reminders',
+      'workspace',
       'appearance',
       'shortcuts',
       'account',
@@ -455,6 +457,11 @@ function moduleSource(relativePath) {
     context.searchSettingsPanels('appearance theme', { isAdmin: false })
       .map(panel => panel.id)
       .join(',') === 'appearance',
+  );
+
+  check(
+    'Brain and Cookbook are searchable without admin permissions',
+    ['brain', 'cookbook'].every(term => context.searchSettingsPanels(term)[0]?.id === 'workspace'),
   );
 
   let searchedPanel = null;
@@ -559,7 +566,7 @@ function moduleSource(relativePath) {
     fixture.sidebar.style.values['--settings-sidebar-width'] === '280px',
   );
 
-  const widthStorageKey = 'odysseus-settings-sidebar-width';
+  const widthStorageKey = 'odin-settings-sidebar-width';
 
   storage.clear();
   const firstRunSidebar = buildFixture(document);

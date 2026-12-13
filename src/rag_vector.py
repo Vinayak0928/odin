@@ -25,6 +25,7 @@ from src.embedding_lanes import (
     dedupe_results,
     lane_count,
     migrate_legacy_collection,
+    vector_collection,
     query_lanes,
 )
 
@@ -42,16 +43,18 @@ DEFAULT_FILE_EXTENSIONS: Set[str] = {
 VECTOR_WEIGHT = 0.7
 KEYWORD_WEIGHT = 0.3
 
-COLLECTION_NAME = "odysseus_rag"
+COLLECTION_NAME = vector_collection("rag")
 
 
-def _generate_doc_id(text: str, owner: str = "") -> str:
+def _generate_doc_id(text: str, owner: str = "", organization: str = "") -> str:
     # Owner-scope the id so two owners can index byte-identical chunks
     # without the second one's add early-returning on the first's id and
     # being silently dropped from their owner-filtered search results.
     # Empty owner reproduces the legacy text-only id so the unowned/base
     # index keeps its existing ids and isn't re-churned.
     key = f"{owner}\x00{text}" if owner else text
+    if organization:
+        key = f"org\x00{organization}\x00{key}"
     return f"doc_{hashlib.sha256(key.encode('utf-8')).hexdigest()[:16]}"
 
 
@@ -269,26 +272,8 @@ class VectorRAG:
     @staticmethod
     def _organization_for(file_path: str, index_root: str) -> str:
         """Files under data/knowledge_base/<org>/ belong to <org>; else ORG_NAME."""
-        from core.org_profile import get_org_profile, knowledge_base_dir, organization_from_path
-        kb = os.path.abspath(knowledge_base_dir())
-        fp = os.path.abspath(file_path)
-        if fp == kb or fp.startswith(kb + os.sep):
-            return organization_from_path(fp, kb)
-        return get_org_profile().slug
-
-    def _index_has_organization_tags(self) -> bool:
-        """True once any indexed chunk carries an organization tag (cached)."""
-        if getattr(self, "_org_tags_seen", False):
-            return True
-        for lane in self._lanes or []:
-            try:
-                res = lane.collection.get(where={"organization": {"$ne": ""}}, limit=1)
-                if res and res.get("ids"):
-                    self._org_tags_seen = True
-                    return True
-            except Exception as e:
-                logger.debug("organization tag probe failed on %s: %s", getattr(lane, "name", "?"), e)
-        return False
+        from core.org_profile import knowledge_base_dir, organization_from_path
+        return organization_from_path(file_path, knowledge_base_dir())
 
     @staticmethod
     def _organization_label(org_slug: str) -> str:
@@ -398,7 +383,7 @@ class VectorRAG:
         if not metadata or not isinstance(metadata, dict):
             return False
 
-        doc_id = _generate_doc_id(text, metadata.get("owner") or "")
+        doc_id = _generate_doc_id(text, metadata.get("owner") or "", metadata.get("organization") or "")
         wrote = False
         for lane in self._lanes:
             try:
@@ -460,7 +445,7 @@ class VectorRAG:
             seen_batch_ids = set()
 
             for index, (text, meta) in enumerate(valid):
-                base_id = _generate_doc_id(text, meta.get("owner") or "")
+                base_id = _generate_doc_id(text, meta.get("owner") or "", meta.get("organization") or "")
                 doc_id = base_id
 
                 # Prevent duplicate IDs within the same batch.
@@ -612,28 +597,22 @@ class VectorRAG:
         if lane_count(self._lanes) == 0:
             return []
 
-        try:
-            if organization is None:
-                from core.org_profile import detect_organization
-                organization = detect_organization(query)
-            if organization and not self._index_has_organization_tags():
-                # Index built before multi-company support: nothing carries an
-                # organization tag, so a scoped search would always be empty.
-                logger.warning(
-                    "RAG index has no organization tags; searching all documents. "
-                    "Run `python scripts/index_documents.py --rebuild` to enable company scoping."
-                )
-                organization = None
-            if organization:
-                logger.info("RAG search scoped to organization=%s", organization)
+        from core.org_profile import search_scope
+        original_query = query
+        query, scope = search_scope(query, organization=organization)
+        if not query or scope == ():
+            return []
 
+        try:
             def _combine(*clauses):
                 clauses = [c for c in clauses if c]
                 if not clauses:
                     return None
                 return clauses[0] if len(clauses) == 1 else {"$and": clauses}
 
-            org_clause = {"organization": organization} if organization else None
+            org_clause = None
+            if scope:
+                org_clause = {"organization": scope[0] if len(scope) == 1 else {"$in": list(scope)}}
             where_filter = _combine({"owner": owner} if owner else None, org_clause)
             query_lower = query.lower()
             query_tokens = set(re.findall(r"[A-Za-z0-9_\-]+", query_lower))
@@ -655,13 +634,13 @@ class VectorRAG:
                         continue
                     for lane in self._lanes:
                         try:
-                            res = lane.collection.get(where_document={"$contains": code_str}, limit=10)
+                            res = lane.collection.get(where=org_clause, where_document={"$contains": code_str}, limit=10)
                             if res and res.get("ids"):
                                 for i, doc_id in enumerate(res["ids"]):
                                     meta = res["metadatas"][i] or {}
                                     if owner and meta.get("owner") and meta.get("owner") != owner:
                                         continue
-                                    if organization and meta.get("organization") != organization:
+                                    if scope and meta.get("organization") not in scope:
                                         continue
                                     exact_matches.append({
                                         "id": doc_id,
@@ -814,12 +793,16 @@ class VectorRAG:
                 more = _query_and_collect(org_clause)
                 candidates.extend(more)
 
-            # Deduplicate by logical record_id or content hash so identical multi-owner rows don't repeat
+            # Keep identical content from different companies distinct.
             seen_records = set()
             unique_candidates = []
             for c in candidates:
                 meta = c.get("metadata") or {}
-                rec_key = meta.get("record_id") or hashlib.sha256(c["document"].strip().encode("utf-8")).hexdigest()[:16]
+                if scope and meta.get("organization") not in scope:
+                    continue
+                if owner and meta.get("owner") and meta["owner"] != owner:
+                    continue
+                rec_key = (meta.get("organization"), meta.get("record_id") or c["document"].strip())
                 if rec_key in seen_records:
                     continue
                 seen_records.add(rec_key)
@@ -841,13 +824,12 @@ class VectorRAG:
                 logger.warning("RAG collection changed underneath us (%s); reconnecting", e)
                 self._reconnecting = True
                 try:
-                    self._org_tags_seen = False
                     if self._initialize_system():
-                        return self.search(query, k, owner=owner, organization=organization)
+                        return self.search(original_query, k, owner=owner, organization=organization)
                 finally:
                     self._reconnecting = False
             logger.error(f"search failed: {e}")
-            return self._keyword_search_fallback(query, k, owner=owner, organization=organization)
+            return self._keyword_search_fallback(original_query, k, owner=owner, organization=organization)
 
     def _keyword_search_fallback(
         self, query: str, k: int = 5, owner: Optional[str] = None, organization: Optional[str] = None
@@ -856,19 +838,26 @@ class VectorRAG:
             if not self._active_collections():
                 return []
 
+            from core.org_profile import search_scope
+            query, scope = search_scope(query, organization=organization)
+            if not query or scope == ():
+                return []
             query_words = query.lower().split()
             scored = []
             for lane_name, collection in self._active_collections():
                 if collection.count() == 0:
                     continue
-                all_docs = collection.get(include=["documents", "metadatas"])
+                filters = {}
+                if scope:
+                    filters["where"] = {"organization": scope[0] if len(scope) == 1 else {"$in": list(scope)}}
+                all_docs = collection.get(include=["documents", "metadatas"], **filters)
                 if not all_docs["ids"]:
                     continue
                 for i, doc in enumerate(all_docs["documents"]):
-                    meta = all_docs["metadatas"][i]
+                    meta = all_docs["metadatas"][i] or {}
                     if owner and meta.get("owner") != owner:
                         continue
-                    if organization and (meta or {}).get("organization") != organization:
+                    if scope and (meta or {}).get("organization") not in scope:
                         continue
                     doc_lower = doc.lower()
                     score = sum(1 for w in query_words if w in doc_lower)
@@ -916,7 +905,8 @@ class VectorRAG:
                 (lane.collection for lane in self._lanes if lane.name == LANE_FASTEMBED),
                 self._lanes[0].collection if self._lanes else None,
             )
-            self._org_tags_seen = False
+            if not self._lanes:
+                raise RuntimeError("No embedding lanes available after rebuild")
             self._healthy = True
             return True
         except Exception as e:
@@ -956,6 +946,10 @@ class VectorRAG:
         batch_size = 100
 
         try:
+            from core.org_profile import knowledge_base_dir, validate_company_folders
+            kb = knowledge_base_dir()
+            if Path(directory).absolute().is_relative_to(Path(kb)):
+                validate_company_folders(kb)
             for root, dirs, files in os.walk(directory):
                 prune_index_dirs(dirs)
 
@@ -974,7 +968,7 @@ class VectorRAG:
                             from src.personal_docs import extract_pdf_text
                             content = extract_pdf_text(fpath)
                         else:
-                            with open(fpath, 'r', encoding='utf-8') as f:
+                            with open(fpath, 'r', encoding='utf-8-sig') as f:
                                 content = f.read()
 
                         if not content or not content.strip():

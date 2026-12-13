@@ -133,8 +133,8 @@ if [ "$USE_DOCKER" = true ]; then
   done
 
   if [ "$SKIP_RAG" = false ]; then
-    step "Initializing MRPL knowledge base inside container"
-    docker compose exec -T odysseus python scripts/index_documents.py || warn "Index step skipped; run manually once container is ready."
+    step "Initializing company knowledge base inside container"
+    docker compose exec -T odin python scripts/index_documents.py || warn "Index step skipped; run manually once container is ready."
   fi
 
   echo ""

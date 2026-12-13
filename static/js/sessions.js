@@ -26,7 +26,7 @@ const SIDEBAR_MAX_VISIBLE = 10;
 const FOLDER_MAX_VISIBLE = 5;
 let _showAllSessions = false;
 let _expandedFolders = {};  // folderName -> true if "show more" clicked
-let _sortMode = Storage.get('odysseus-session-sort') || 'active'; // default to last active
+let _sortMode = Storage.get('odin-session-sort') || 'active'; // default to last active
 const DATE_SECTION_COLLAPSE_KEY = 'ody-session-date-section-collapsed';
 let _autoCreateInProgress = false; // guard against recursive auto-create
 const _INCOGNITO_SESSIONS_KEY = 'ody-incognito-sessions'; // sessionStorage key for incognito session IDs
@@ -36,7 +36,7 @@ let _historyPager = null;
 
 function _shouldPreserveStartupComposer(msgInput) {
   if (!msgInput || !msgInput.value) return false;
-  if (window.__odysseusComposerUserEdited) return true;
+  if (window.__odinComposerUserEdited) return true;
   return !!document.getElementById('app-loader') && document.activeElement === msgInput;
 }
 
@@ -342,8 +342,8 @@ function _normalizeSessionsList(fetched) {
 export function initDependencies() {}
 
 // ── Folder state persistence ──
-const FOLDER_STATE_KEY = 'odysseus-folder-state';
-const FOLDER_ORDER_KEY = 'odysseus-folder-order';
+const FOLDER_STATE_KEY = 'odin-folder-state';
+const FOLDER_ORDER_KEY = 'odin-folder-order';
 
 function loadFolderState() {
   return Storage.getJSON(FOLDER_STATE_KEY, {});
@@ -1856,10 +1856,10 @@ export async function selectSession(id, { keepSidebar = false, showLoading = tru
       try { window.documentModule.clearSelection(); } catch {}
     }
     currentSessionId = id;
-    try { window.__odysseusLastSelectedSessionId = id; } catch (_) {}
+    try { window.__odinLastSelectedSessionId = id; } catch (_) {}
     // Identify Assistant / task-output sessions so we don't "trap" the user
     // there on return. Skipped from both `lastSessionId` persistence and the
-    // URL hash — the user complained that coming back to Odysseus kept
+    // URL hash — the user complained that coming back to Odin kept
     // landing them on the auto-firing task-log chat instead of their last
     // real conversation.
     const _meta = sessions.find(s => s.id === id);
@@ -2114,7 +2114,7 @@ export async function selectSession(id, { keepSidebar = false, showLoading = tru
     if (window.documentModule) {
       const docBtn = document.getElementById('overflow-doc-btn');
       const meta = sessions.find(s => s.id === id);
-      const shouldOpen = localStorage.getItem('odysseus-doc-open-' + id) === '1';
+      const shouldOpen = localStorage.getItem('odin-doc-open-' + id) === '1';
       const hasDocs = !!(meta && meta.has_documents);
       if (docBtn) {
         docBtn.classList.remove('active');
@@ -2149,8 +2149,8 @@ export async function selectSession(id, { keepSidebar = false, showLoading = tru
     // is idle.
     if (window.memoryModule && window.memoryModule.loadMemories) {
       setTimeout(() => {
-        const busy = !!window.__odysseusChatBusy
-          || Date.now() < (window.__odysseusChatBusyUntil || 0)
+        const busy = !!window.__odinChatBusy
+          || Date.now() < (window.__odinChatBusyUntil || 0)
           || !!document.querySelector('.send-btn[data-mode="streaming"], .send-btn.send-pending');
         if (!busy) window.memoryModule.loadMemories().catch(() => {});
       }, 2500);
@@ -2174,11 +2174,11 @@ let _pendingMaterializePromise = null;
 async function _getPreferredDefaultChat() {
   let dc = null;
   try {
-    dc = window.__odysseusDefaultChat || null;
+    dc = window.__odinDefaultChat || null;
   } catch (_) {}
   if (!dc || !dc.endpoint_url || !dc.model) {
     try {
-      dc = JSON.parse(localStorage.getItem('odysseus-default-chat-cache') || 'null');
+      dc = JSON.parse(localStorage.getItem('odin-default-chat-cache') || 'null');
     } catch (_) {}
   }
   if (dc && dc.endpoint_url && dc.model) return dc;
@@ -2187,8 +2187,8 @@ async function _getPreferredDefaultChat() {
     dc = await dcRes.json();
     if (dc && dc.endpoint_url && dc.model) {
       try {
-        window.__odysseusDefaultChat = dc;
-        localStorage.setItem('odysseus-default-chat-cache', JSON.stringify(dc));
+        window.__odinDefaultChat = dc;
+        localStorage.setItem('odin-default-chat-cache', JSON.stringify(dc));
       } catch (_) {}
       return dc;
     }
@@ -2225,7 +2225,7 @@ export function createDirectChat(url, modelId, endpointId, opts = {}) {
   _skipAutoSelect = true;
   _suppressNextSessionLoading = true;
   currentSessionId = null;
-  try { window.__odysseusLastSelectedSessionId = ''; } catch (_) {}
+  try { window.__odinLastSelectedSessionId = ''; } catch (_) {}
   Storage.remove('lastSessionId');
   history.replaceState(null, '', window.location.pathname);
   document.querySelectorAll('.list-item.active-session, .session-item.active').forEach(el => {
@@ -2405,7 +2405,7 @@ export function getCurrentEndpointUrl() {
 export function setCurrentSessionId(id) {
   _sessionNavToken++;
   currentSessionId = id;
-  try { window.__odysseusLastSelectedSessionId = id || ''; } catch (_) {}
+  try { window.__odinLastSelectedSessionId = id || ''; } catch (_) {}
   if (!id) {
     _suppressNextSessionLoading = true;
     Storage.remove('lastSessionId');
@@ -3637,8 +3637,8 @@ export function closeArchive() {
 export function getSortMode() { return _sortMode; }
 export function setSortMode(mode) {
   _sortMode = mode || null;
-  if (mode) Storage.set('odysseus-session-sort', mode);
-  else Storage.remove('odysseus-session-sort');
+  if (mode) Storage.set('odin-session-sort', mode);
+  else Storage.remove('odin-session-sort');
   renderSessionList();
 }
 

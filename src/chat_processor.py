@@ -407,11 +407,14 @@ class ChatProcessor:
                             s["organization"] = _doc_org
                             doc_texts.append(f"[organization: {_doc_org} | file: {s['filename']}]\n{doc_text}")
 
+                        companies = sorted({source["organization"] for source in rag_sources})
+                        label = ", ".join(companies)
+                        if companies == [_org.slug]:
+                            label = _org.display + (f" ({_org.industry})" if _org.industry else "")
                         preface.append({
                             "role": "system",
                             "content": (
-                                f"You are ODIN, the document assistant for {_org.display}"
-                                + (f" ({_org.industry})" if _org.industry else "")
+                                f"You are ODIN, the document assistant for {label}"
                                 + ". Retrieved knowledge-base excerpts follow; each is tagged with the "
                                 "organization it belongs to. Answer organization-specific questions only "
                                 "from excerpts of the organization the user is asking about. If the "

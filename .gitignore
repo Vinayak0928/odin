@@ -131,4 +131,4 @@ compound.config.json
 *.error.log
 _scratch/
 scratch/
-/odysseus/
+/odin/

@@ -1,28 +1,15 @@
-"""
-index_documents.py
-
-A standalone script to index documents (default: data/knowledge_base) into the
-vector database using RAGManager. Each subfolder of data/knowledge_base is
-treated as a separate organization (see core/org_profile.py). This script scans for text files,
-processes them with proper chunking, and adds them to the vector database
-with progress reporting and final statistics.
-
-Features:
-1. Imports RAGManager from rag_manager
-2. Scans personal_docs directory for .txt, .md, .json files
-3. Reads each file, chunks it (1000 chars with 200 overlap), and adds to vector database
-4. Shows progress during processing and final statistics
-"""
+"""Index company folders into ChromaDB using the same configuration as the app."""
 
 import argparse
 import os
 import logging
 import sys
 from pathlib import Path
-from typing import List, Tuple
+from dotenv import load_dotenv
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src.constants import DATA_DIR, PERSONAL_DIR
+from core.org_profile import knowledge_base_dir, organization_from_path, validate_company_folders
+from src.index_walk import is_indexable_file, prune_index_dirs
 
 # Configure logging for the script (use safe characters for Windows console)
 logging.basicConfig(
@@ -36,9 +23,7 @@ logger = logging.getLogger(__name__)
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Index documents into ChromaDB Vector RAG.")
-    default_dir = os.path.join(DATA_DIR, "knowledge_base")
-    if not os.path.exists(default_dir) and os.path.exists(PERSONAL_DIR):
-        default_dir = PERSONAL_DIR
+    default_dir = knowledge_base_dir()
     parser.add_argument(
         "--dir",
         dest="directory",
@@ -51,13 +36,19 @@ def parse_args():
         default=None,
         help="Optional owner username for document isolation",
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--list-tags",
+        action="store_true",
+        help="Preview company tags and file counts without changing the index",
+    )
+    mode.add_argument(
         "--rebuild",
         action="store_true",
         help="Wipe the whole document index first, then index from scratch "
              "(use after moving between native and Docker runs, or to add company tags)",
     )
-    parser.add_argument(
+    mode.add_argument(
         "--reindex",
         action="store_true",
         help="Remove existing directory entries before indexing",
@@ -66,7 +57,42 @@ def parse_args():
 
 def main():
     """Main function to index documents into the vector database."""
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", encoding="utf-8-sig")
     args = parse_args()
+
+    docs_directory = os.path.abspath(args.directory)
+    directory_path = Path(docs_directory)
+
+    # Check if directory exists
+    if not directory_path.is_dir():
+        logger.error(f"Directory '{docs_directory}' not found!")
+        logger.info(f"Please create the directory and add your documents: mkdir \"{docs_directory}\"")
+        return 1
+
+    from src.rag_vector import DEFAULT_FILE_EXTENSIONS
+    files_to_index = []
+    orgs = {}
+    kb = knowledge_base_dir()
+    try:
+        validate_company_folders(kb)
+    except (ValueError, OSError) as exc:
+        logger.error("%s", exc)
+        return 1
+    for root, dirs, files in os.walk(directory_path):
+        prune_index_dirs(dirs)
+        for name in files:
+            if is_indexable_file(name) and Path(name).suffix.lower() in DEFAULT_FILE_EXTENSIONS:
+                path = Path(root) / name
+                files_to_index.append(path)
+                org = organization_from_path(str(path), kb)
+                orgs[org] = orgs.get(org, 0) + 1
+    if not files_to_index:
+        logger.error("No supported files in %s. Index unchanged.", docs_directory)
+        return 1
+    for tag, count in sorted(orgs.items()):
+        logger.info("#%s: %d file(s)", tag, count)
+    if args.list_tags:
+        return 0
 
     # Import RAGManager
     try:
@@ -84,13 +110,8 @@ def main():
         logger.error(f"Failed to initialize RAGManager: {e}")
         return 1
 
-    docs_directory = os.path.abspath(args.directory)
-    directory_path = Path(docs_directory)
-
-    # Check if directory exists
-    if not directory_path.exists():
-        logger.error(f"Directory '{docs_directory}' not found!")
-        logger.info(f"Please create the directory and add your documents: mkdir \"{docs_directory}\"")
+    if not rag_manager.vector_rag.healthy:
+        logger.error("Vector search unavailable. Check ChromaDB and the embedding model. Index unchanged.")
         return 1
 
     if args.rebuild:
@@ -100,37 +121,10 @@ def main():
             return 1
     elif args.reindex:
         logger.info(f"Removing prior entries for {docs_directory} before indexing...")
-        rag_manager.vector_rag.remove_directory(docs_directory)
-
-    # Supported file extensions
-    supported_extensions = {'.txt', '.md', '.json', '.pdf', '.csv'}
-    logger.info(f"Scanning '{docs_directory}' for {', '.join(sorted(supported_extensions))} files...")
-
-    files_to_index = []
-    for ext in supported_extensions:
-        files_to_index.extend(directory_path.rglob(f"*{ext}"))
-
-    files_to_index.sort()
-
-    if not files_to_index:
-        logger.warning(f"No supported files found in '{docs_directory}' directory.")
-        return 0
-
-    try:
-        from core.org_profile import knowledge_base_dir, organization_from_path, get_org_profile
-        kb = os.path.abspath(knowledge_base_dir())
-        orgs = {}
-        for fp in files_to_index:
-            fp_abs = os.path.abspath(str(fp))
-            org = (
-                organization_from_path(fp_abs, kb)
-                if fp_abs.startswith(kb + os.sep)
-                else get_org_profile().slug
-            )
-            orgs[org] = orgs.get(org, 0) + 1
-        logger.info("Organizations found (folder -> files): %s", orgs)
-    except Exception as e:  # informational only
-        logger.debug("organization summary skipped: %s", e)
+        removed = rag_manager.vector_rag.remove_directory(docs_directory)
+        if not removed.get("success"):
+            logger.error("Could not remove prior entries: %s", removed.get("message"))
+            return 1
 
     logger.info(f"Found {len(files_to_index)} file(s) to index:")
     for file_path in files_to_index:
@@ -145,13 +139,11 @@ def main():
         )
 
         logger.info("\n" + "="*50)
-        if result.get("success"):
+        if result.get("success") and not result.get("failed_count"):
             logger.info("[SUCCESS] Document indexing completed successfully!")
             logger.info(f"   Indexed {result.get('indexed_count', 0)} document chunks")
-            if result.get("failed_count", 0) > 0:
-                logger.warning(f"   Failed to process {result['failed_count']} chunks/files")
         else:
-            logger.error("[FAILED] Document indexing failed!")
+            logger.error("Indexing failed. Failed chunks/files: %s", result.get("failed_count", 0))
             if "message" in result:
                 logger.error(f"   Error: {result['message']}")
 
@@ -167,7 +159,7 @@ def main():
             logger.error(f"   Failed to retrieve statistics: {stats['error']}")
 
         logger.info("="*50)
-        return 0 if result.get("success") else 1
+        return 0 if result.get("success") and not result.get("failed_count") else 1
 
     except Exception as e:
         logger.error(f"Failed to index documents: {e}")

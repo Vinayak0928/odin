@@ -1,22 +1,22 @@
 {
-  "name": "odysseus",
+  "name": "odin",
   "version": "0.1.1",
-  "description": "Connect Codex to a scoped Odysseus instance.",
+  "description": "Connect Codex to a scoped Odin instance.",
   "author": {
-    "name": "Odysseus"
+    "name": "Odin"
   },
   "skills": "./skills/",
   "interface": {
-    "displayName": "Odysseus",
-    "shortDescription": "Use scoped Odysseus tools from Codex.",
-    "longDescription": "Connects Codex terminal sessions to Odysseus through user-controlled scoped API tokens. Codex must use /api/codex/* endpoints so Odysseus Settings can enforce tool access.",
-    "developerName": "Odysseus",
+    "displayName": "Odin",
+    "shortDescription": "Use scoped Odin tools from Codex.",
+    "longDescription": "Connects Codex terminal sessions to Odin through user-controlled scoped API tokens. Codex must use /api/codex/* endpoints so Odin Settings can enforce tool access.",
+    "developerName": "Odin",
     "category": "Productivity",
     "capabilities": [
       "todos",
       "email",
       "scoped-api"
     ],
-    "defaultPrompt": "Use Odysseus only through configured scoped access. Check capabilities before reading or writing data."
+    "defaultPrompt": "Use Odin only through configured scoped access. Check capabilities before reading or writing data."
   }
 }

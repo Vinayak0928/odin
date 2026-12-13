@@ -55,11 +55,11 @@ def _try_auto_start_chroma(host: str, port: int) -> bool:
         logger.warning("Local Python executable not found; cannot auto-start ChromaDB")
         return False
 
-    chroma_script = (
-        f"import sys; sys.argv=['chroma', 'run', '--path', r'{chroma_data}', '--port', '{port}', '--host', '127.0.0.1']; "
-        f"from chromadb.cli.cli import app; app()"
-    )
-    cmd = [python_exe, "-c", chroma_script]
+    # Pass paths as arguments so spaces and apostrophes survive on every OS.
+    cmd = [
+        python_exe, "-c", "from chromadb.cli.cli import app; app()",
+        "run", "--path", chroma_data, "--port", str(port), "--host", "127.0.0.1",
+    ]
 
     logger.info("Auto-starting local ChromaDB service on 127.0.0.1:%s using %s...", port, python_exe)
 

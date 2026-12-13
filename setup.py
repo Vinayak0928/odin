@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Odysseus — first-time setup script.
+"""Odin — first-time setup script.
 
 Creates data directories, initializes the database, and sets up an
 initial admin user. Safe to re-run (skips what already exists).
@@ -99,18 +99,18 @@ def create_default_admin():
         import json
 
         # Priority: env vars > interactive prompt > random password
-        username = os.getenv("ODYSSEUS_ADMIN_USER", "").strip().lower()
-        password = os.getenv("ODYSSEUS_ADMIN_PASSWORD", "").strip()
+        username = os.getenv("ODIN_ADMIN_USER", "").strip().lower()
+        password = os.getenv("ODIN_ADMIN_PASSWORD", "").strip()
 
         if username and password:
             # Both provided via env — validate before using
             if username in RESERVED_USERNAMES:
-                print(f"  [error] ODYSSEUS_ADMIN_USER '{username}' is a reserved username")
+                print(f"  [error] ODIN_ADMIN_USER '{username}' is a reserved username")
                 return "failed"
             if len(password) < PASSWORD_MIN_LENGTH:
-                print(f"  [error] ODYSSEUS_ADMIN_PASSWORD must be at least {PASSWORD_MIN_LENGTH} characters")
+                print(f"  [error] ODIN_ADMIN_PASSWORD must be at least {PASSWORD_MIN_LENGTH} characters")
                 return "failed"
-        elif sys.stdin.isatty() and not os.getenv("ODYSSEUS_SKIP_ADMIN_PROMPT"):
+        elif sys.stdin.isatty() and not os.getenv("ODIN_SKIP_ADMIN_PROMPT"):
             # Interactive terminal — ask the user
             username, password = _prompt_admin_credentials()
         else:
@@ -131,13 +131,13 @@ def create_default_admin():
         with open(auth_path, "w", encoding="utf-8") as f:
             json.dump(auth_data, f, indent=2)
 
-        if sys.stdin.isatty() and not os.getenv("ODYSSEUS_ADMIN_PASSWORD"):
+        if sys.stdin.isatty() and not os.getenv("ODIN_ADMIN_PASSWORD"):
             print(f"  [ok] Admin account created ({username})")
         else:
             print(f"  [ok] Initial admin user created ({username})")
-            if not os.getenv("ODYSSEUS_ADMIN_PASSWORD"):
+            if not os.getenv("ODIN_ADMIN_PASSWORD"):
                 print(f"        Temporary password: {password}")
-                print(f"        ** Change it after first login. Set ODYSSEUS_ADMIN_PASSWORD to choose your own. **")
+                print(f"        ** Change it after first login. Set ODIN_ADMIN_PASSWORD to choose your own. **")
         return "created"
     except ImportError as e:
         if "incompatible architecture" in str(e).lower():
@@ -239,7 +239,8 @@ def check_arch():
 
 def init_rag_collections():
     """Initialize ChromaDB collections and index knowledge_base if reachable."""
-    kb_dir = os.path.join(DATA_DIR, "knowledge_base")
+    from core.org_profile import knowledge_base_dir
+    kb_dir = knowledge_base_dir()
     try:
         from src.rag_manager import RAGManager
         rag = RAGManager()
@@ -250,15 +251,16 @@ def init_rag_collections():
         total_docs = stats.get("document_count", 0)
         print(f"  [ok] ChromaDB connected (existing indexed chunks: {total_docs})")
         if total_docs == 0 and os.path.isdir(kb_dir):
+            from src.rag_vector import DEFAULT_FILE_EXTENSIONS
             has_files = any(
-                f.endswith((".json", ".txt", ".md", ".pdf", ".csv"))
+                os.path.splitext(f)[1].lower() in DEFAULT_FILE_EXTENSIONS
                 for _, _, files in os.walk(kb_dir)
                 for f in files
             )
             if has_files:
                 print(f"  [info] Indexing knowledge base from {kb_dir} (one organization per subfolder)...")
                 res = rag.index_personal_documents(kb_dir)
-                if res.get("success"):
+                if res.get("success") and not res.get("failed_count"):
                     print(f"  [ok] Indexed {res.get('indexed_count', 0)} records/chunks")
                 else:
                     print(f"  [warn] Indexing finished with issues: {res.get('message')}")
@@ -276,11 +278,11 @@ def main():
     args, _ = parser.parse_known_args()
 
     if args.non_interactive:
-        os.environ["ODYSSEUS_SKIP_ADMIN_PROMPT"] = "1"
+        os.environ["ODIN_SKIP_ADMIN_PROMPT"] = "1"
 
     print("\n=== ODIN (Sovereign AI Workbench) Setup ===\n")
 
-    # Load .env so pre-seeded ODYSSEUS_ADMIN_USER / ODYSSEUS_ADMIN_PASSWORD (and
+    # Load .env so pre-seeded ODIN_ADMIN_USER / ODIN_ADMIN_PASSWORD (and
     # other deployment vars) are honored on native installs, not just when they
     # are exported in the shell. Mirrors app.py: encoding="utf-8-sig" tolerates a
     # UTF-8 BOM in a Notepad-saved .env. load_dotenv does not override already
@@ -326,7 +328,7 @@ def main():
     print("\n=== Setup complete ===")
     # start-macos.sh launches the server itself (on its own port) right after
     # this, so suppress the manual hint there to avoid a contradictory URL.
-    if not os.getenv("ODYSSEUS_SKIP_RUN_HINT"):
+    if not os.getenv("ODIN_SKIP_RUN_HINT"):
         print(f"\nStart the server with:")
         print(f"  python -m uvicorn app:app --host 127.0.0.1 --port 7000")
         print(f"\nThen open http://localhost:7000")

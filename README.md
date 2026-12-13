@@ -59,7 +59,7 @@ Refinery operations in Public Sector Undertakings (PSUs) like **MRPL** require s
 ### Request & RAG Workflow
 1. User sends a query in the Web UI (or REST API).
 2. `routes/chat_helpers.py` checks RBAC, air-gap policy, and preprocessing.
-3. `src/rag_vector.py` queries ChromaDB (`odysseus_rag_fastembed` / `odysseus_rag_custom` collections) using hybrid vector cosine similarity + keyword/tag-ID matching (`VECTOR_WEIGHT=0.7`, `KEYWORD_WEIGHT=0.3`).
+3. `src/rag_vector.py` queries ChromaDB (`odin_rag_fastembed` / `odin_rag_custom` collections) using hybrid vector cosine similarity + keyword/tag-ID matching (`VECTOR_WEIGHT=0.7`, `KEYWORD_WEIGHT=0.3`).
 4. Relevant MRPL equipment, SOP, HAZOP, or document chunks are injected into the prompt context.
 5. FastAPI streams the response from the configured local LLM (`OLLAMA_BASE_URL`) and appends a SHA-256 chained block to the Merkle audit log.
 
@@ -188,7 +188,7 @@ chmod +x setup.sh
    ```bash
    python setup.py --init-rag
    ```
-   > If `ODYSSEUS_ADMIN_PASSWORD` is blank in `.env`, `setup.py` prompts you interactively to create an admin password (or generates a temporary one in non-interactive mode).
+   > If `ODIN_ADMIN_PASSWORD` is blank in `.env`, `setup.py` prompts you interactively to create an admin password (or generates a temporary one in non-interactive mode).
 
 6. **Start the ODIN backend:**
    ```bash
@@ -202,7 +202,7 @@ chmod +x setup.sh
 
 ### Option B: Running With Docker & Docker Compose (recommended)
 
-Docker Compose runs the ODIN backend (`odysseus`), persistent ChromaDB (`chromadb`), SearXNG (`searxng`), and ntfy (`ntfy`) on an internal bridge network. The LLM runs in **Ollama on the host machine**.
+Docker Compose runs the ODIN backend (`odin`), persistent ChromaDB (`chromadb`), SearXNG (`searxng`), and ntfy (`ntfy`) on an internal bridge network. The LLM runs in **Ollama on the host machine**.
 
 **Before you start, on the new computer:**
 - Install and **start** Docker Desktop (Windows/macOS) or Docker Engine + Compose v2 (Linux). Check with `docker compose version`.
@@ -255,13 +255,13 @@ Docker Compose runs the ODIN backend (`odysseus`), persistent ChromaDB (`chromad
 
 4. **Index the knowledge base** (all organizations; needs internet the first time to fetch the embedding model):
    ```bash
-   docker compose exec odysseus python scripts/index_documents.py --rebuild
-   docker compose restart odysseus
+   docker compose exec odin python scripts/index_documents.py --rebuild
+   docker compose restart odin
    ```
-   Expect `Organizations found: {'mrpl': 1}` and `Indexed 3558 document chunks` for the bundled MRPL corpus (takes ~1–2 minutes on CPU).
+   Expect `#mrpl: 1 file(s)` and `Indexed 3558 document chunks` for the bundled MRPL corpus (takes ~1–2 minutes on CPU).
 
 5. **Open the UI and create the admin account:**
-   Go to [http://127.0.0.1:7000](http://127.0.0.1:7000). On a fresh install with no users, ODIN shows a **first-run setup** screen. Create the admin username and password there. (`ODYSSEUS_ADMIN_USER` / `ODYSSEUS_ADMIN_PASSWORD` in `.env` are only used by the native `setup.py` path, not by Docker.)
+   Go to [http://127.0.0.1:7000](http://127.0.0.1:7000). On a fresh install with no users, ODIN shows a **first-run setup** screen. Create the admin username and password there. (`ODIN_ADMIN_USER` / `ODIN_ADMIN_PASSWORD` in `.env` are only used by the native `setup.py` path, not by Docker.)
 
 6. **Check RAG is on, then test:**
    In the chat box, open the **+** menu and make sure **RAG** is enabled (a RAG chip appears next to the input). Then try:
@@ -271,7 +271,7 @@ Docker Compose runs the ODIN backend (`odysseus`), persistent ChromaDB (`chromad
 7. **Persistence & logs:**
    - ChromaDB persists to `./data/chroma`; SQLite DB, auth, audit log and uploads persist to `./data`.
    - `docker compose down` then `docker compose up -d` keeps all data.
-   - View logs: `docker compose logs -f odysseus`. Each chat logs `RAG for this turn: ON/OFF` and, when a company is named, `RAG search scoped to organization=...`.
+   - View logs: `docker compose logs -f odin`. Each chat logs `RAG for this turn: ON/OFF` and, when a company is named, `RAG search scoped to organization=...`.
    - After **code** changes run `docker compose up -d --build`; after **document** changes run step 4 again.
 
 ---
@@ -299,10 +299,10 @@ All settings live in `.env` (copied from [`.env.example`](.env.example)).
 | `RAG_SIMILARITY_THRESHOLD` | `0.25` | Minimum hybrid similarity score for RAG context injection |
 | `DATABASE_URL` | `sqlite:///./data/app.db` | SQLAlchemy database URL (SQLite or PostgreSQL) |
 | `AUTH_ENABLED` | `true` | Enables login and departmental RBAC |
-| `ODYSSEUS_ADMIN_USER` | `admin` | Initial admin username seeded by `setup.py` |
-| `ODYSSEUS_ADMIN_PASSWORD` | *(empty)* | Optional initial admin password (prompted/generated if empty) |
+| `ODIN_ADMIN_USER` | `admin` | Initial admin username seeded by `setup.py` |
+| `ODIN_ADMIN_PASSWORD` | *(empty)* | Optional initial admin password (prompted/generated if empty) |
 | `ODIN_AUDIT_LOG_PATH` | `./data/audit_trail.jsonl` | Path to SHA-256 Merkle DAG audit trail file |
-| `ODYSSEUS_CHAT_UPLOAD_MAX_BYTES` | `52428800` | Max attachment upload size (50 MB for P&ID scans) |
+| `ODIN_CHAT_UPLOAD_MAX_BYTES` | `52428800` | Max attachment upload size (50 MB for P&ID scans) |
 
 ---
 
@@ -343,25 +343,26 @@ ODIN ships with the synthetic MRPL industrial corpus at [`data/knowledge_base/mr
 
 ### Using ODIN for any company (multi-organization knowledge base)
 
-ODIN is not tied to MRPL. Every subfolder of `data/knowledge_base/` is one organization:
+Give each company a unique folder under `data/knowledge_base/`. Use short names made of letters, numbers and underscores. For example, put one company's HR file in `data/knowledge_base/acme_power/hr.csv` and another's in `data/knowledge_base/beta/hr.csv`. Nested folders stay with their parent company. Names such as `Acme Power` and `acme-power` both become `acme_power`, so use distinct tags.
 
-```
-data/knowledge_base/
-├── mrpl/                 <- organization "mrpl"
-│   └── mrpl_refinery_300page_corpus.json
-├── acme_power/           <- organization "acme_power"
-│   ├── hr_policy.pdf
-│   └── assets.csv
-└── handbook.md           <- files at the root belong to ORG_NAME
-```
+1. Preview the tags with `python scripts/index_documents.py --list-tags`. This reads the folders without connecting to ChromaDB or changing the index.
+2. Run `python scripts/index_documents.py --reindex` to refresh the knowledge base in place. For Docker, prefix either command with `docker compose exec odin`. For Windows without an activated environment, replace `python` with `.\venv\Scripts\python.exe`.
+3. Enable **RAG** in chat and include the tag in each question. Start a fresh chat when switching companies to avoid carrying over prior answers.
 
-> The bundled MRPL corpus sits at the root of `data/knowledge_base/`, so it is tagged with `ORG_NAME` (`mrpl` with the default `.env`). Company folders you add are git-ignored, so private documents never get pushed to GitHub. Copy them to the new computer separately.
+| Question | Documents searched |
+| --- | --- |
+| `#acme_power What is the leave policy?` | Acme Power only |
+| `#beta Where is EMP-042 based?` | Beta only |
+| `#acme_power #beta Compare leave policies` | Only the two tagged companies |
+| `#unknown What is the leave policy?` | No matches if that tag has no indexed documents |
 
-- Each indexed chunk is tagged with an `organization` field.
-- If a question names a company ("What is Acme Power's leave policy?"), retrieval is limited to that company's documents, so answers never mix companies.
-- Set `ODIN_ACTIVE_ORGANIZATION=acme_power` to lock a deployment to one company.
-- Structured data works for any company: a JSON file shaped like `{"section": [{...}, ...]}` (or a plain list of objects) and any CSV with a header row are indexed **one record per row**, so exact IDs (`WO-1001`, `EMP-042`, a SKU…) are found reliably. Other files are chunked as text.
-- After adding or changing company documents, run `python scripts/index_documents.py --rebuild` (Docker: `docker compose exec odysseus python scripts/index_documents.py --rebuild`, then `docker compose restart odysseus`).
+Use a space before each hashtag. An explicit tag takes priority over company names in the question. With no tag, ODIN looks for known company names, then searches across the index if none match. To limit a deployment to one company, set `ODIN_ACTIVE_ORGANIZATION=acme_power` and restart the app. Conflicting tags return no documents. Tags filter knowledge-base searches only. They do not isolate chat history, memory, web search or user accounts.
+
+Root files belong to `ORG_NAME` except the bundled sample, which always belongs to `#mrpl`. For native runs, `ODIN_KNOWLEDGE_BASE_DIR` can point to another company-folder root. Relative paths resolve from the project directory. For Docker, place company folders under the mounted data directory's `knowledge_base` folder.
+
+**Moving to a new PC** — Transfer the updated source and private company folders separately. Company folders are ignored by Git. Create a fresh environment using [Quick Start](#5-quick-start-automated-setup) and set the profile and model in the new `.env`. Do not copy the old virtual environment or Chroma database. Index from the source documents on the new machine and check the same ID under two different tags.
+
+CSV files with headers and JSON arrays of objects (including named sections) are indexed by row. Other supported documents are split into chunks.
 
 ### Index the Default Knowledge Base
 Make sure ChromaDB is running first, then run:
@@ -385,8 +386,8 @@ python scripts/index_documents.py --dir /path/to/private_docs --owner admin
 
 Inside Docker:
 ```bash
-docker compose exec odysseus python scripts/index_documents.py --rebuild
-docker compose restart odysseus
+docker compose exec odin python scripts/index_documents.py --rebuild
+docker compose restart odin
 ```
 
 `--reindex` only replaces chunks from the same directory path. Use `--rebuild` (wipes the document index and indexes from scratch) after switching between native and Docker runs, moving the project folder, or upgrading from an index built before multi-company support.
@@ -472,7 +473,7 @@ python -m pytest -q
 | **ChromaDB data resets after container recreate** | Ensure your Compose volume mounts to **`/data`** (`./data/chroma:/data`), not the legacy `/chroma/chroma` path used by older Chroma 0.4 images. All ODIN Compose files in this repository are updated to `/data`. |
 | **No models shown in UI** | Ensure Ollama is running (`ollama serve`) and at least one model is pulled (`ollama pull qwen3.5:9b`), then restart ODIN or click refresh in **Endpoints / Models**. |
 | **First RAG query hangs or fails offline** | FastEmbed downloads `sentence-transformers/all-MiniLM-L6-v2` (~50 MB) into `data/fastembed_cache/` on first use. Run `python setup.py --init-rag` once while online before moving to an air-gapped network. |
-| **Answers say "I don't have access to that data" for things that are in the corpus** | RAG is off for the chat (check the **+** menu → RAG) or the index is stale. The log line `RAG for this turn: OFF (ui_toggle=off …)` confirms the toggle. Otherwise run the `--rebuild` command and restart `odysseus`. |
+| **Answers say "I don't have access to that data" for things that are in the corpus** | RAG is off for the chat (check the **+** menu → RAG) or the index is stale. The log line `RAG for this turn: OFF (ui_toggle=off …)` confirms the toggle. Otherwise run the `--rebuild` command and restart `odin`. |
 | **Questions naming a company return nothing** | The index was built before company tags existed. Run `python scripts/index_documents.py --rebuild` (or the Docker equivalent). |
 | **`port is already allocated` / port 7000 in use** | Another app uses the port (on macOS: AirPlay Receiver). Set `APP_PORT=7860` in `.env` and restart. |
 | **`exec /usr/local/bin/entrypoint.sh: no such file or directory`** | The repo was copied without Git and the script got Windows line endings. Clone with Git (`.gitattributes` keeps `.sh` files LF), or convert `docker/entrypoint.sh` to LF and rebuild. |

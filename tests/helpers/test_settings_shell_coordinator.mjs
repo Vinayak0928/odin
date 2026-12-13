@@ -546,6 +546,7 @@ function buildFixture(document) {
     'integrations',
     'email',
     'reminders',
+    'workspace',
     'appearance',
     'shortcuts',
     'account',
@@ -613,6 +614,14 @@ function functionProxy(overrides = {}) {
 
 const document = new DocumentShim();
 const fixture = buildFixture(document);
+const launchBrain = document.createElement('button');
+launchBrain.setAttribute('data-launch-tool', 'memory');
+fixture.settingsPanels.workspace.panel.appendChild(launchBrain);
+const brainTarget = document.createElement('button');
+brainTarget.id = 'tool-memory-btn';
+document.body.appendChild(brainTarget);
+let brainOpened = 0;
+brainTarget.addEventListener('click', () => { brainOpened++; });
 
 const sandbox = {
   console,
@@ -1081,6 +1090,11 @@ assert(
   'close() left Appearance coordinator state behind',
 );
 
+
+settings.open('workspace');
+assert(!fixture.settingsPanels.workspace.panel.classList.contains('hidden'), 'Workspace did not open');
+launchBrain.click();
+assert(brainOpened === 1 && fixture.modal.classList.contains('hidden'), 'Brain did not launch from Settings');
 
 // initAll() starts some existing async panel initializers without awaiting
 // them. Give already-ready continuations a chance to run before declaring the

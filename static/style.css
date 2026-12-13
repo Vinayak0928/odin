@@ -1,5 +1,5 @@
 /* ============================================ */
-/* Odysseus UI — Consolidated Stylesheet        */
+/* Odin UI — Consolidated Stylesheet        */
 /* ============================================ */
 
 
@@ -6456,7 +6456,7 @@ body.bg-pattern-sparkles {
     /* (legacy toolbar-toggle styles removed — now using .vis-* classes) */
 
     /* Demo highlight pulse */
-    .odysseus-highlight {
+    .odin-highlight {
       outline: 2px solid var(--accent, var(--red)) !important;
       outline-offset: 1px;
       box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent, var(--red)) 18%, transparent);
@@ -6584,7 +6584,7 @@ body.bg-pattern-sparkles {
     @media (prefers-reduced-motion: reduce) {
       .th-cursor, .th-modal-group, .th-zone { animation: none !important; }
     }
-    .odysseus-hl-label {
+    .odin-hl-label {
       position: absolute;
       top: -22px;
       left: 8px;
@@ -23809,6 +23809,67 @@ body.gallery-selecting .gallery-dl-btn,
   padding: 16px 20px;
   min-width: 0;
 }
+.workspace-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.workspace-heading h2 { font-size: 17px; margin: 0; }
+#workspace-customize, .workspace-launch {
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+}
+#workspace-customize {
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.workspace-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 2px 14px;
+  margin-top: 20px;
+}
+.workspace-group h3 {
+  grid-column: 1 / -1;
+  margin: 0 0 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  color: color-mix(in srgb, var(--fg) 72%, transparent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.workspace-launch:not([hidden]) {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  text-align: left;
+  padding: 10px 8px;
+}
+.workspace-launch > svg { flex: none; width: 17px; height: 17px; }
+.workspace-launch strong { font-size: 13px; font-weight: 600; }
+.workspace-launch small { display: block; font-size: 12px; opacity: .72; margin-top: 3px; }
+.workspace-launch::after {
+  content: "";
+  margin-left: auto;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+  opacity: .45;
+}
+.workspace-launch:is(:hover, :focus-visible), #workspace-customize:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+.workspace-launch:is(:hover, :focus-visible) > svg { color: var(--red); }
 .settings-appearance-panel {
   flex-direction: column;
 }
@@ -23878,7 +23939,7 @@ body.gallery-selecting .gallery-dl-btn,
 
 /* Welcome name — left-to-right wipe with a touch of horizontal stretch.
    Fires on initial render via the .welcome-name rule; restarts on Nobody⇄
-   Odysseus toggle via JS reflow trick. */
+   Odin toggle via JS reflow trick. */
 .welcome-name {
   transform-origin: left center;
   animation: welcome-name-reveal 0.55s cubic-bezier(0.34, 1.32, 0.55, 1) both;
@@ -33009,7 +33070,7 @@ body.doc-find-active mark.doc-find-mark.current {
 }
 .email-compose-chip .compose-chip-remove:hover { opacity: 1; color: var(--red, #e55); }
 
-.email-odysseus-attach-menu {
+.email-odin-attach-menu {
   position: fixed;
   z-index: 10050;
   width: 300px;
@@ -33023,7 +33084,7 @@ body.doc-find-active mark.doc-find-mark.current {
   box-shadow: 0 12px 30px rgba(0,0,0,0.28);
   overflow: hidden;
 }
-.email-odysseus-attach-local {
+.email-odin-attach-local {
   width: 100%;
   height: 30px;
   display: flex;
@@ -33038,17 +33099,17 @@ body.doc-find-active mark.doc-find-mark.current {
   font-size: 11px;
   cursor: pointer;
 }
-.email-odysseus-attach-local:hover {
+.email-odin-attach-local:hover {
   background: color-mix(in srgb, var(--accent-primary, var(--red)) 16%, transparent);
   border-color: color-mix(in srgb, var(--accent-primary, var(--red)) 55%, var(--border));
 }
-.email-odysseus-attach-tabs {
+.email-odin-attach-tabs {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 5px;
   margin: 7px 0;
 }
-.email-odysseus-attach-tabs button {
+.email-odin-attach-tabs button {
   height: 26px;
   display: inline-flex;
   align-items: center;
@@ -33063,16 +33124,16 @@ body.doc-find-active mark.doc-find-mark.current {
   font-size: 11px;
   cursor: pointer;
 }
-.email-odysseus-attach-tabs button.active {
+.email-odin-attach-tabs button.active {
   opacity: 1;
   color: var(--accent-primary, var(--red));
   border-color: color-mix(in srgb, var(--accent-primary, var(--red)) 45%, var(--border));
   background: color-mix(in srgb, var(--accent-primary, var(--red)) 8%, transparent);
 }
-.email-odysseus-attach-tabs button svg {
+.email-odin-attach-tabs button svg {
   flex-shrink: 0;
 }
-.email-odysseus-attach-search-wrap {
+.email-odin-attach-search-wrap {
   height: 28px;
   display: flex;
   align-items: center;
@@ -33084,12 +33145,12 @@ body.doc-find-active mark.doc-find-mark.current {
   background: color-mix(in srgb, var(--fg) 3%, transparent);
   color: color-mix(in srgb, var(--fg) 48%, transparent);
 }
-.email-odysseus-attach-search-wrap:focus-within {
+.email-odin-attach-search-wrap:focus-within {
   border-color: color-mix(in srgb, var(--accent-primary, var(--red)) 45%, var(--border));
   color: var(--accent-primary, var(--red));
   background: color-mix(in srgb, var(--accent-primary, var(--red)) 6%, transparent);
 }
-.email-odysseus-attach-search {
+.email-odin-attach-search {
   min-width: 0;
   flex: 1;
   border: 0;
@@ -33099,17 +33160,17 @@ body.doc-find-active mark.doc-find-mark.current {
   font: inherit;
   font-size: 11px;
 }
-.email-odysseus-attach-search::placeholder {
+.email-odin-attach-search::placeholder {
   color: color-mix(in srgb, var(--fg) 38%, transparent);
 }
-.email-odysseus-attach-list {
+.email-odin-attach-list {
   max-height: 320px;
   overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-.email-odysseus-attach-row {
+.email-odin-attach-row {
   width: 100%;
   min-height: 38px;
   display: flex;
@@ -33124,15 +33185,15 @@ body.doc-find-active mark.doc-find-mark.current {
   font: inherit;
   cursor: pointer;
 }
-.email-odysseus-attach-row:hover {
+.email-odin-attach-row:hover {
   background: var(--hover-bg, rgba(255,255,255,0.06));
   border-color: var(--border);
 }
-.email-odysseus-attach-row.is-selected {
+.email-odin-attach-row.is-selected {
   background: color-mix(in srgb, var(--accent-primary, var(--red)) 10%, transparent);
   border-color: color-mix(in srgb, var(--accent-primary, var(--red)) 45%, var(--border));
 }
-.email-odysseus-attach-dot {
+.email-odin-attach-dot {
   width: 8px;
   height: 8px;
   flex: 0 0 auto;
@@ -33141,13 +33202,13 @@ body.doc-find-active mark.doc-find-mark.current {
   border-radius: 50%;
   background: color-mix(in srgb, var(--fg) 4%, transparent);
 }
-.email-odysseus-attach-row.is-selected .email-odysseus-attach-dot {
+.email-odin-attach-row.is-selected .email-odin-attach-dot {
   border-color: var(--accent-primary, var(--red));
   background: var(--accent-primary, var(--red));
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-primary, var(--red)) 18%, transparent);
 }
-.email-odysseus-attach-icon,
-.email-odysseus-attach-thumb {
+.email-odin-attach-icon,
+.email-odin-attach-thumb {
   width: 28px;
   height: 28px;
   flex: 0 0 auto;
@@ -33158,42 +33219,42 @@ body.doc-find-active mark.doc-find-mark.current {
   background: color-mix(in srgb, var(--fg) 7%, transparent);
   overflow: hidden;
 }
-.email-odysseus-attach-thumb img {
+.email-odin-attach-thumb img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
 }
-.email-odysseus-attach-main {
+.email-odin-attach-main {
   min-width: 0;
   flex: 1;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-.email-odysseus-attach-title,
-.email-odysseus-attach-meta {
+.email-odin-attach-title,
+.email-odin-attach-meta {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.email-odysseus-attach-title {
+.email-odin-attach-title {
   font-size: 11px;
   line-height: 1.2;
 }
-.email-odysseus-attach-meta {
+.email-odin-attach-meta {
   font-size: 10px;
   line-height: 1.15;
   opacity: 0.52;
 }
-.email-odysseus-attach-empty {
+.email-odin-attach-empty {
   padding: 14px 8px;
   color: var(--muted, #888);
   font-size: 11px;
   text-align: center;
 }
-.email-odysseus-attach-actions {
+.email-odin-attach-actions {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -33204,13 +33265,13 @@ body.doc-find-active mark.doc-find-mark.current {
   position: sticky;
   bottom: 0;
 }
-.email-odysseus-attach-count {
+.email-odin-attach-count {
   flex: 1;
   min-width: 0;
   color: var(--muted, #888);
   font-size: 11px;
 }
-.email-odysseus-attach-selected {
+.email-odin-attach-selected {
   height: 28px;
   min-width: 72px;
   padding: 0 12px;
@@ -33226,19 +33287,19 @@ body.doc-find-active mark.doc-find-mark.current {
   font-size: 11px;
   cursor: pointer;
 }
-.email-odysseus-attach-selected svg {
+.email-odin-attach-selected svg {
   flex-shrink: 0;
 }
-.email-odysseus-attach-selected:disabled {
+.email-odin-attach-selected:disabled {
   opacity: 0.45;
   cursor: default;
 }
-.email-odysseus-attach-selected.is-loading {
+.email-odin-attach-selected.is-loading {
   opacity: 0.72;
   pointer-events: none;
 }
 @media (max-width: 768px) {
-  .email-odysseus-attach-menu {
+  .email-odin-attach-menu {
     left: 8px !important;
     right: 8px;
     bottom: 8px;
@@ -33246,7 +33307,7 @@ body.doc-find-active mark.doc-find-mark.current {
     width: auto;
     max-height: 58vh;
   }
-  .email-odysseus-attach-list {
+  .email-odin-attach-list {
     max-height: calc(58vh - 88px);
   }
 }

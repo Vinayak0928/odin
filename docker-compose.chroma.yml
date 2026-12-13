@@ -1,5 +1,5 @@
 # docker-compose.chroma.yml
-# Standalone ChromaDB service for Odysseus RAG on localhost
+# Standalone ChromaDB service for Odin RAG on localhost
 # Usage:
 #   docker compose -f docker-compose.chroma.yml up -d
 #   docker compose -f docker-compose.chroma.yml logs -f
@@ -10,7 +10,7 @@ services:
     image: ${CHROMADB_IMAGE:-docker.io/chromadb/chroma:1.5.9}
     container_name: odin-chromadb
     ports:
-      - "${CHROMADB_BIND:-127.0.0.1}:8100:8000"
+      - "${CHROMADB_BIND:-127.0.0.1}:${CHROMADB_PORT:-8100}:8000"
     volumes:
       - ${CHROMADB_DATA_DIR:-./data/chroma}:/data
     environment:

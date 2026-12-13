@@ -172,12 +172,13 @@ if ($Docker) {
     if ($ready) {
         Write-Ok "ODIN is healthy at http://127.0.0.1:$Port"
     } else {
-        Write-Warn "Containers started, still initializing. Check logs: docker compose logs -f odysseus"
+        Write-Warn "Containers started, still initializing. Check logs: docker compose logs -f odin"
     }
 
     if (-not $SkipRagIndex) {
-        Write-Step "Initializing MRPL knowledge base inside container"
-        docker compose exec -T odysseus python scripts/index_documents.py
+        Write-Step "Initializing company knowledge base inside container"
+        docker compose exec -T odin python scripts/index_documents.py
+        if ($LASTEXITCODE -ne 0) { Fail "Knowledge base indexing failed." }
     }
 
     Write-Host ""
@@ -251,7 +252,7 @@ if ($chromaHost -in @("localhost", "127.0.0.1")) {
         } elseif (Test-Path $chromaExe) {
             $chromaData = Join-Path $PSScriptRoot "data\chroma"
             New-Item -ItemType Directory -Path $chromaData -Force | Out-Null
-            Start-Process -FilePath $chromaExe -ArgumentList "run", "--host", "127.0.0.1", "--path", $chromaData, "--port", "$chromaPort" -WindowStyle Hidden
+            Start-Process -FilePath $chromaExe -ArgumentList "run", "--host", "127.0.0.1", "--path", "`"$chromaData`"", "--port", "$chromaPort" -WindowStyle Hidden
         } else {
             Write-Warn "ChromaDB CLI not available; skipping ChromaDB startup."
         }

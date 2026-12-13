@@ -7,7 +7,7 @@
 # access to Metal (macOS) or host GPU drivers without passing GPUs into another
 # container. Use this overlay when you want Ollama itself containerized.
 services:
-  odysseus:
+  odin:
     environment:
       - LLM_HOST=ollama
       - OLLAMA_BASE_URL=http://ollama:11434/v1

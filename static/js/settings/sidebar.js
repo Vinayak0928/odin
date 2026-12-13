@@ -1,5 +1,5 @@
-const STORAGE_WIDTH = 'odysseus-settings-sidebar-width';
-const STORAGE_COLLAPSED = 'odysseus-settings-sidebar-collapsed';
+const STORAGE_WIDTH = 'odin-settings-sidebar-width';
+const STORAGE_COLLAPSED = 'odin-settings-sidebar-collapsed';
 
 export const SETTINGS_SIDEBAR_DEFAULT_WIDTH = 220;
 export const SETTINGS_SIDEBAR_MIN_WIDTH = 150;

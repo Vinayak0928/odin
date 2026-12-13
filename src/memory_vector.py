@@ -17,6 +17,7 @@ from src.embedding_lanes import (
     dedupe_results,
     lane_count,
     migrate_legacy_collection,
+    vector_collection,
 )
 
 logger = logging.getLogger(__name__)
@@ -25,7 +26,7 @@ logger = logging.getLogger(__name__)
 class MemoryVectorStore:
     """Vector index over memory entries for semantic retrieval."""
 
-    COLLECTION_NAME = "odysseus_memories"
+    COLLECTION_NAME = vector_collection("memories")
 
     def __init__(self, data_dir: str, embedding_model=None):
         self._model = embedding_model

@@ -209,7 +209,10 @@ def retrieve_personal(personal_index: List[Dict], query: str, k: int = 5,
         except Exception as e:
             logger.warning(f"Vector search failed, falling back to keyword search: {e}")
 
-    # Fall back to keyword search
+    # The legacy personal index has no company metadata.
+    from core.org_profile import search_scope
+    if search_scope(query)[1] is not None:
+        return []
     return retrieve_personal_keyword(personal_index, query, k)
 
 

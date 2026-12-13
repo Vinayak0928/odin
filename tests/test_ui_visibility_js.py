@@ -41,9 +41,9 @@ def _map():
 
 
 # Selectors (kept in one place so the tests read as plain assertions).
-EMAIL = "#email-section, #rail-email"
+SEARCH = "#sidebar-search-btn"
 TOOLS = "#tools-section"
-CAL = "#tool-calendar-btn, #rail-calendar"
+PID = "#tool-pid-btn, #rail-pid"
 COMPARE = "#tool-compare-btn, #rail-compare"
 LIB = "#tool-library-btn, #rail-archive"
 RESEARCH = "#tool-research-btn, #rail-research"
@@ -54,12 +54,11 @@ RAG = "#overflow-rag-btn"
 # UI_VIS_MAP selector; otherwise minimizing the sidebar re-shows a tab the user
 # turned off in the full view (#tool-library-btn's rail counterpart is #rail-archive).
 EXPECTED_RAIL_PAIRS = {
-    "email-section": "#rail-email",
-    "tool-calendar": "#rail-calendar",
+    "tool-audit": "#rail-audit",
+    "tool-pid": "#rail-pid",
     "tool-compare": "#rail-compare",
     "tool-cookbook": "#rail-cookbook",
     "tool-research": "#rail-research",
-    "tool-gallery": "#rail-gallery",
     "tool-library": "#rail-archive",
     "tool-memory": "#rail-memory",
     "tool-notes": "#rail-notes",
@@ -83,24 +82,27 @@ def test_every_customizable_tab_pairs_its_rail_button():
 
 def test_defaults_everything_visible_except_default_off():
     m = _resolve({})
-    assert m[EMAIL] is True
+    assert m[SEARCH] is True
     assert m[TOOLS] is True
-    assert m[CAL] is True
+    assert m[PID] is True
     assert m[NEWCHAT] is True
-    assert m[RAG] is False  # rag-toggle-btn is default-off
+    assert m[RAG] is True
+    ui = _map()
+    for key in EXPECTED_RAIL_PAIRS:
+        assert m[ui[key]] is (key in {"tool-library", "tool-pid", "tool-notes"})
 
 
-def test_email_off_hides_email_and_its_rail_only():
-    m = _resolve({"email-section": False})
-    assert m[EMAIL] is False
-    assert m[CAL] is True
+def test_search_off_leaves_tools_visible():
+    m = _resolve({"sidebar-search": False})
+    assert m[SEARCH] is False
+    assert m[PID] is True
     assert m[TOOLS] is True
 
 
 def test_tool_off_hides_its_rail_launcher():
-    m = _resolve({"tool-calendar": False})
-    assert m[CAL] is False
-    assert m[COMPARE] is True
+    m = _resolve({"tool-pid": False})
+    assert m[PID] is False
+    assert m[LIB] is True
 
 
 def test_library_off_hides_archive_rail():
@@ -109,24 +111,24 @@ def test_library_off_hides_archive_rail():
     assert m[LIB] is False
 
 
-def test_tools_off_hides_every_tool_rail_but_not_email():
+def test_tools_off_hides_every_tool_rail_but_not_search():
     m = _resolve({"tools-section": False})
     assert m[TOOLS] is False
-    for sel in (CAL, COMPARE, LIB, RESEARCH):
+    for sel in (PID, COMPARE, LIB, RESEARCH):
         assert m[sel] is False, sel
-    assert m[EMAIL] is True  # email is independent of the Tools section
+    assert m[SEARCH] is True  # search is independent of the Tools section
 
 
 def test_tools_off_overrides_per_tool_on():
     # A tool individually "on" must still hide when its parent Tools is off.
-    m = _resolve({"tools-section": False, "tool-calendar": True})
-    assert m[CAL] is False
+    m = _resolve({"tools-section": False, "tool-pid": True})
+    assert m[PID] is False
 
 
 def test_tools_on_with_tool_off_hides_only_that_tool():
     m = _resolve({"tools-section": True, "tool-research": False})
     assert m[RESEARCH] is False
-    assert m[CAL] is True
+    assert m[PID] is True
 
 
 def test_rail_new_chat_off_hides_new_session():
@@ -134,6 +136,16 @@ def test_rail_new_chat_off_hides_new_session():
     assert m[NEWCHAT] is False
 
 
-def test_explicit_false_takes_precedence_over_default_on():
-    m = _resolve({"rag-toggle-btn": True})
-    assert m[RAG] is True
+def test_explicit_true_restores_hidden_shortcuts():
+    m = _resolve({"tool-memory": True, "tool-cookbook": True})
+    assert m["#tool-memory-btn, #rail-memory"] is True
+    assert m["#tool-cookbook-btn, #rail-cookbook"] is True
+
+
+def test_workspace_launchers_cover_every_tool():
+    import re
+    html = (ROOT / "static/index.html").read_text(encoding="utf-8")
+    targets = re.findall(r'data-launch-tool="([a-z]+)"', html)
+    assert sorted("tool-" + key for key in targets) == sorted(EXPECTED_RAIL_PAIRS)
+    for key in targets:
+        assert html.count(f'id="tool-{key}-btn"') == 1

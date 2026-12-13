@@ -5,8 +5,8 @@ migrate_faiss_to_chroma.py
 One-time migration of existing FAISS data to ChromaDB.
 
 Migrates:
-  - Memory vectors: data/memory_vectors/ -> odysseus_memories collection
-  - RAG vectors:    data/rag/            -> odysseus_rag collection
+  - Memory vectors: data/memory_vectors/ -> odin_memories collection
+  - RAG vectors:    data/rag/            -> odin_rag collection
 
 Usage:
     python scripts/migrate_faiss_to_chroma.py
@@ -21,6 +21,8 @@ import logging
 
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from src.embedding_lanes import vector_collection
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("migrate")
@@ -91,7 +93,7 @@ def migrate_memories():
 
     client = get_chroma_client()
     collection = client.get_or_create_collection(
-        name="odysseus_memories",
+        name=vector_collection("memories"),
         metadata={"hnsw:space": "cosine"},
     )
 
@@ -144,7 +146,7 @@ def migrate_rag():
 
     client = get_chroma_client()
     collection = client.get_or_create_collection(
-        name="odysseus_rag",
+        name=vector_collection("rag"),
         metadata={"hnsw:space": "cosine"},
     )
 

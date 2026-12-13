@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 <#
-  Odysseus - native Windows launcher (no Docker).
+  Odin - native Windows launcher (no Docker).
 
   One command to: create a virtualenv, install dependencies, run first-time
   setup (prints an admin password on first run), and start the server.
@@ -189,7 +189,7 @@ if ($chromaHost -in @("localhost", "127.0.0.1")) {
         } elseif (Test-Path $chromaExe) {
             $chromaData = Join-Path $PSScriptRoot "data\chroma"
             New-Item -ItemType Directory -Path $chromaData -Force | Out-Null
-            Start-Process -FilePath $chromaExe -ArgumentList "run", "--host", "127.0.0.1", "--path", $chromaData, "--port", "$chromaPort" -WindowStyle Hidden
+            Start-Process -FilePath $chromaExe -ArgumentList "run", "--host", "127.0.0.1", "--path", "`"$chromaData`"", "--port", "$chromaPort" -WindowStyle Hidden
             Start-Sleep -Seconds 5
         } else {
             Write-Host "NOTE: ChromaDB is not running on port $chromaPort. Start Docker ChromaDB or install chromadb for RAG." -ForegroundColor Yellow

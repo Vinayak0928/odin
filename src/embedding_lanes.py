@@ -20,6 +20,12 @@ LANE_FASTEMBED = "fastembed"
 LANE_CUSTOM = "custom"
 
 
+def vector_collection(kind: str) -> str:
+    """Allow existing deployments to keep their stored Chroma collection names."""
+    prefix = os.environ.get("ODIN_VECTOR_PREFIX", "").strip() or "odin"
+    return f"{prefix}_{kind}"
+
+
 @dataclass
 class EmbeddingLane:
     name: str

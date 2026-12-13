@@ -69,7 +69,7 @@ checkIssueDescription({ github, context, core })
 
 
 def _run_bug_issue(revision):
-    body = f"""# Odysseus Revision
+    body = f"""# Odin Revision
 {revision}
 
 # Install Method
@@ -79,7 +79,7 @@ Docker
 Linux
 
 # Steps to Reproduce
-1. Start Odysseus.
+1. Start Odin.
 
 # Expected Behaviour
 The application starts normally.
@@ -144,7 +144,7 @@ def test_bug_template_requires_exact_revision():
     template = yaml.safe_load(_BUG_TEMPLATE.read_text())
     revision = next(item for item in template["body"] if item.get("id") == "revision")
     assert revision["type"] == "input"
-    assert revision["attributes"]["label"] == "Odysseus Revision"
+    assert revision["attributes"]["label"] == "Odin Revision"
     assert "git show -s --abbrev=12 --format='%h (%cs)' HEAD" in revision["attributes"]["description"]
     assert revision["attributes"]["placeholder"] == "1fef4929cf1d (2026-08-11)"
     assert revision["validations"]["required"] is True
@@ -172,7 +172,7 @@ def test_bug_checker_accepts_exact_revision():
 def test_bug_checker_rejects_missing_or_malformed_revision(revision):
     calls = _run_bug_issue(revision)
     comment = next(call["params"]["body"] for call in calls if call["method"] == "createComment")
-    assert "**Odysseus Revision**" in comment
+    assert "**Odin Revision**" in comment
     assert any(call["method"] == "setFailed" for call in calls)
 
 

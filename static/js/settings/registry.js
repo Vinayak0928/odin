@@ -92,6 +92,13 @@ export const SETTINGS_PANELS = Object.freeze([
   }),
 
   definePanel({
+    id: 'workspace',
+    label: 'Workspace',
+    group: 'experience',
+    keywords: ['tools', 'brain', 'memory', 'cookbook', 'compare', 'deep research',
+      'library', 'notes', 'tasks', 'pid', 'p&id inspector', 'merkle audit trail', 'sidebar'],
+  }),
+  definePanel({
     id: 'appearance',
     label: 'Appearance',
     group: 'experience',

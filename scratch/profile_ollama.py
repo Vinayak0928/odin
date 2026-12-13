@@ -16,7 +16,7 @@ doc_texts = [f"[{r.get('metadata', {}).get('filename', 'doc')}]\n{r['document'][
 rag_context = "\n\n---\n\n".join(doc_texts)[:3000]
 
 messages = [
-    {"role": "system", "content": "You are Odysseus, an industrial engineering AI for MRPL Mangalore Refinery. Answer accurately based on provided technical documentation."},
+    {"role": "system", "content": "You are Odin, an industrial engineering AI for MRPL Mangalore Refinery. Answer accurately based on provided technical documentation."},
     {"role": "user", "content": f"Context:\n{rag_context}\n\nQuestion: {query}"}
 ]
 
